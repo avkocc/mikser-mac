@@ -1,0 +1,106 @@
+name: Build Mikser
+
+# Builds all Mikser plugins and the two downloads for mikser.app:
+#   Mikser-Windows-Setup.exe  (NSIS installer, VST3)
+#   Mikser-Mac.zip            (VST3 + AU, Intel + Apple Silicon, ad hoc signed; installed with `curl -fsSL https://mikser.app/mac | sh`)
+# Runs on every push to main and by hand (Actions → "Build Mikser" → Run workflow). A tag v* (git tag v0.14.0) also publishes a GitHub Release.
+on:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: "Build Windows"
+        type: boolean
+        default: true
+      mac:
+        description: "Build macOS (about 30-40 minutes)"
+        type: boolean
+        default: true
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TARGETS: Scrub_All ScrubPro_All Harun_All Smash_All Sog_All Samt_All Funke_All Dig_All Tap_All Platz_All Biss_All Echo_All Zwilling_All Glut_All Ton_All DeEss_All Verb_All Limit_All Shot_All
+
+jobs:
+  windows:
+    if: ${{ github.event_name == 'push' || inputs.windows }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build
+            !build/**/*_artefacts
+          key: win-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: win-${{ hashFiles('CMakeLists.txt') }}-
+      - name: Configure
+        run: cmake -B build -A x64 -DFATBOARD_LTO=ON
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel --target $TARGETS
+      - name: NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+      - name: Installer
+        shell: pwsh
+        run: |
+          # make-installer-windows.ps1 collects the VST3s, finds NSIS and writes dist\Mikser-Windows-Setup.exe
+          powershell -ExecutionPolicy Bypass -File scripts\make-installer-windows.ps1
+          if (-not (Test-Path dist\Mikser-Windows-Setup.exe)) { throw "no setup was written" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mikser-Windows
+          path: dist/Mikser-Windows-Setup.exe
+
+  mac:
+    if: ${{ github.event_name == 'push' || inputs.mac }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build
+            !build/**/*_artefacts
+          key: mac-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: mac-${{ hashFiles('CMakeLists.txt') }}-
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DFATBOARD_LTO=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel "$(sysctl -n hw.ncpu)" --target $TARGETS
+      - name: Package
+        run: |
+          sh scripts/package-mac.sh
+          test -f dist/Mikser-Mac.zip
+          # quick check: every bundle holds both architectures
+          for b in build/mac-stage/Mikser-Mac/VST3/*.vst3; do
+            bin="$b/Contents/MacOS/$(basename "$b" .vst3)"
+            lipo -archs "$bin"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mikser-Mac
+          path: dist/Mikser-Mac.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ windows, mac ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

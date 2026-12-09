@@ -62,7 +62,7 @@ void ProEditor::timerCallback()
 
     const auto shape = proc.getShape();
     const float a = FatboardCurve::fromKnob (proc.apvts.getRawParameterValue (ProProcessor::kCleanup)->load());
-    const float air = proc.apvts.getRawParameterValue (ProProcessor::kAir)->load();
+    const float air = proc.apvts.getRawParameterValue (ProProcessor::kAir)->load() * proc.getAir().getVoice();   // the curve shows the lift breathing with the voice
     const float guard = proc.getAir().getGuardDb();
     const auto& e = proc.getEngine();
     curveView.update ([&] (float hz)

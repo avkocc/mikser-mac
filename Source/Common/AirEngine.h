@@ -3,12 +3,17 @@
 #include <cmath>
 
 // ============================================================================
-//  Scrub Pro – Air   (v0.6)
+//  Scrub Pro – Air   (v0.7)
 //
 //  One knob that opens the voice up: a wide "mid air" shelf for presence and
 //  a "high air" shelf for shine. Not a static treble boost: a guard listens
 //  to the sibilance band and takes the lift away for the few milliseconds an
 //  S or T would otherwise turn sharp. So the knob can go far without ice pick.
+//
+//  v0.7: Air follows the voice. A slow follower learns the noise floor of the
+//  recording; in the gaps between words the lift fades out, so Air does not
+//  turn mic and room hiss up (which a compressor behind it would then make
+//  even louder). With the voice present the lift is exactly as before.
 //
 //  Sits after the cleanup and before the curve's 10 kHz low-pass.
 //  air 0 → bit-identical.
@@ -23,6 +28,10 @@ namespace FatboardAir
     static constexpr float guardThresholdDb = 4.0f;       // how far sibilance may stick out before the guard reacts
     static constexpr float guardFadeDb = 4.0f;            // this much excess takes the air lift away completely ...
     static constexpr float guardCutDb  = 3.0f;            // ... and beyond that the guard cuts up to this (light de-ess)
+    static constexpr float floorRiseDbPerSec = 6.0f;      // noise floor estimate creeps up this fast, drops at once in a pause
+    static constexpr float floorMaxDb = -50.0f;           // never treat anything louder than this as noise
+    static constexpr float voiceStartDb = 6.0f;           // this far above the floor the lift begins ...
+    static constexpr float voiceFullDb  = 16.0f;          // ... and here it is fully there
 }
 
 class AirEngine
@@ -47,7 +56,7 @@ public:
     {
         for (int ch = 0; ch < 2; ++ch) { mid[ch].reset(); high[ch].reset(); guard[ch].reset(); }
         detect.reset();
-        sibEnvDb = broadEnvDb = -100.0f; guardDb = 0.0f; smoothed = -1.0f; on = false;
+        sibEnvDb = broadEnvDb = -100.0f; guardDb = 0.0f; smoothed = -1.0f; on = false; floorDb = FatboardAir::floorMaxDb; voice = 0.0f;
     }
 
     void process (juce::AudioBuffer<float>& buffer, float air)
@@ -80,6 +89,18 @@ public:
         sibEnvDb   += (sibDb   - sibEnvDb)   * (sibDb   > sibEnvDb   ? coef (2.0f, blockMs)  : coef (60.0f, blockMs));
         broadEnvDb += (broadDb - broadEnvDb) * (broadDb > broadEnvDb ? coef (10.0f, blockMs) : coef (200.0f, blockMs));
 
+        // --- voice follower: learn the noise floor, let the lift follow the voice ---
+        // starts at the top and falls to the quietest stretch it hears; digital silence (empty playlist) teaches it nothing
+        if (broadDb > -85.0f)
+        {
+            if (broadDb < floorDb) floorDb += (broadDb - floorDb) * coef (60.0f, blockMs);
+            else                   floorDb = juce::jmin (floorDb + floorRiseDbPerSec * blockMs * 0.001f, broadDb);
+        }
+        floorDb = juce::jlimit (-85.0f, floorMaxDb, floorDb);
+        const float above = broadEnvDb - floorDb;
+        const float v = juce::jlimit (0.0f, 1.0f, (above - voiceStartDb) / (voiceFullDb - voiceStartDb));
+        voice += (v - voice) * (v > voice ? coef (4.0f, blockMs) : coef (140.0f, blockMs));
+
         float want = 0.0f;
         if (broadEnvDb > -60.0f && smoothed > 0.0f)
         {
@@ -92,7 +113,7 @@ public:
         using C = juce::dsp::IIR::Coefficients<float>;
         // the guard first takes the lift itself away (the shelves are what would make an S sharp),
         // only what is left after that becomes a small cut
-        const float lift = smoothed * (1.0f - juce::jlimit (0.0f, 1.0f, guardDb / guardFadeDb));
+        const float lift = smoothed * voice * (1.0f - juce::jlimit (0.0f, 1.0f, guardDb / guardFadeDb));
         const float cut  = juce::jlimit (0.0f, guardCutDb, guardDb - guardFadeDb);
         *mid[0].coefficients   = *C::makeHighShelf  (sr, midHz,  midQ,  juce::Decibels::decibelsToGain (midMaxDb  * lift));
         *high[0].coefficients  = *C::makeHighShelf  (sr, highHz, highQ, juce::Decibels::decibelsToGain (highMaxDb * lift));
@@ -108,6 +129,9 @@ public:
     }
 
     float getGuardDb() const { return guardDb; }
+    float getFloorDb() const { return floorDb; }
+    float getBroadDb() const { return broadEnvDb; }
+    float getVoice() const { return voice; }            // 0 = only noise right now, 1 = voice present
     float getSmoothedAir() const { return juce::jmax (0.0f, smoothed); }
 
     /** What Air does at one frequency right now (dB). For the display. */
@@ -128,6 +152,6 @@ private:
     double sr = 48000.0;
     int channels = 2;
     juce::dsp::IIR::Filter<float> mid[2], high[2], guard[2], detect;
-    float sibEnvDb = -100.0f, broadEnvDb = -100.0f, guardDb = 0.0f, smoothed = -1.0f;
+    float sibEnvDb = -100.0f, broadEnvDb = -100.0f, guardDb = 0.0f, smoothed = -1.0f, floorDb = -50.0f, voice = 0.0f;
     bool on = false;
 };

@@ -110,6 +110,31 @@ int main (int argc, char** argv)
         std::printf ("   sibilant burst with air 100 %%: %+.1f dB (the same burst without guard: about +8), guard at %.1f dB\n", essLift, maxGuard);
         if (! (essLift < 1.5f)) { ++fails; std::printf ("  FAIL: guard does not hold sibilance back\n"); }
 
+        // voice follower: 2 s of "voice" (saw), then only hiss at about -62 dB. Air must not turn the hiss up.
+        {
+            const int n = (int) sr * 4; juce::AudioBuffer<float> vin (2, n), vout; juce::Random r2 (5); double p2 = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                p2 += 200.0 / sr; if (p2 >= 1) p2 -= 1;
+                const float hiss = (r2.nextFloat() * 2 - 1) * 0.0014f;
+                const float x = (i < (int) sr * 2 ? (float) (2 * p2 - 1) * 0.25f : 0.0f) + hiss;
+                vin.setSample (0, i, x); vin.setSample (1, i, x);
+            }
+            vout.makeCopyOf (vin); AirEngine f; f.prepare (sr, 2); float voiceOn = 0, voiceOff = 1;
+            for (int pos = 0; pos < n; pos += 256)
+            {
+                juce::AudioBuffer<float> v (vout.getArrayOfWritePointers(), 2, pos, juce::jmin (256, n - pos)); f.process (v, 1.0f);
+                if (pos > (int) sr && pos < (int) (sr * 1.9)) voiceOn = juce::jmax (voiceOn, f.getVoice());
+                if (pos > (int) (sr * 3.4)) { voiceOff = juce::jmin (voiceOff, f.getVoice()); }
+            }
+            auto rmsOf = [&] (const juce::AudioBuffer<float>& b, double t0, double t1) { double q = 0; const int a0 = (int) (t0 * sr), a1 = (int) (t1 * sr); for (int i = a0; i < a1; ++i) q += (double) b.getSample (0, i) * b.getSample (0, i); return 10.0f * (float) std::log10 (q / (a1 - a0) + 1e-14); };
+            const float hissLift = rmsOf (vout, 3.4, 3.95) - rmsOf (vin, 3.4, 3.95);
+            const float tailLift = rmsOf (vout, 2.5, 2.6) - rmsOf (vin, 2.5, 2.6);
+            std::printf ("   voice follower: voice present %.2f, in the pause %.2f   hiss in the pause %+.1f dB (without follower about +6), half a second after the voice %+.1f dB\n", voiceOn, voiceOff, hissLift, tailLift);
+            if (voiceOn < 0.95f)  { ++fails; std::printf ("  FAIL: lift is not fully there on a voice\n"); }
+            if (hissLift > 0.7f)  { ++fails; std::printf ("  FAIL: air lifts the hiss in a pause\n"); }
+        }
+
         juce::AudioBuffer<float> z; z.makeCopyOf (in); AirEngine b; b.prepare (sr, 2);
         for (int pos = 0; pos < total; pos += 256) { juce::AudioBuffer<float> v (z.getArrayOfWritePointers(), 2, pos, juce::jmin (256, total - pos)); b.process (v, 0.0f); }
         float md = 0; for (int i = 0; i < total; ++i) md = juce::jmax (md, std::abs (z.getSample (0, i) - in.getSample (0, i)));

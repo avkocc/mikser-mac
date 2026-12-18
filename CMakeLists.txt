@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Fatboard VERSION 0.14.0 LANGUAGES C CXX)
+project(Fatboard VERSION 0.15.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -491,6 +491,25 @@ target_sources(Ton PRIVATE
 fatboard_configure(Ton)
 target_include_directories(Ton PRIVATE Source/Ton)
 
+# ---- Pinsel (effects you paint onto single words: throw, delay, reverb, stutter, tape stop, demon, DJ spin) ----
+juce_add_plugin(Pinsel
+  PRODUCT_NAME "Mikser Paint"
+  COMPANY_NAME "Mikser by Avko"
+  BUNDLE_ID "com.fatboard.pinsel"
+  PLUGIN_MANUFACTURER_CODE Fatb
+  PLUGIN_CODE Fpin
+  FORMATS ${FATBOARD_FORMATS}
+  IS_SYNTH FALSE
+  NEEDS_MIDI_INPUT FALSE
+  COPY_PLUGIN_AFTER_BUILD FALSE
+  VST3_CATEGORIES Fx Delay Reverb
+  AU_MAIN_TYPE kAudioUnitType_Effect)
+target_sources(Pinsel PRIVATE
+  Source/Pinsel/PinselPlugin.cpp Source/Pinsel/PinselProcessor.h Source/Pinsel/PinselEngine.h Source/Common/FatboardKit.h
+  ${FATBOARD_COMMON_SOURCES})
+fatboard_configure(Pinsel)
+target_include_directories(Pinsel PRIVATE Source/Pinsel Source/Echo Source/Verb)
+
 # ---- Offline engine test (optional) -----------------------------------------
 option(FATBOARD_BUILD_TESTS "Build the offline engine test" OFF)
 if(FATBOARD_BUILD_TESTS)
@@ -565,5 +584,8 @@ if(FATBOARD_BUILD_TESTS)
     target_include_directories(${t}Test PRIVATE Source/${t})
     set_target_properties(${t}Test PROPERTIES CXX_STANDARD 17)
   endforeach()
+  add_executable(PinselTest Tests/PinselTest.cpp)
+  target_include_directories(PinselTest PRIVATE Source/Pinsel Source/Echo Source/Verb)
+  set_target_properties(PinselTest PROPERTIES CXX_STANDARD 17)
 
 endif()

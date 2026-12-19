@@ -11,8 +11,9 @@ STAGE="build/mac-stage/Mikser-Mac"
 rm -rf build/mac-stage; mkdir -p "$STAGE/VST3" "$STAGE/Components" dist
 n=0
 for t in Scrub ScrubPro Harun Smash Sog Samt Funke Dig Tap Platz Biss Echo Zwilling Glut Ton DeEss Verb Limit Shot Pinsel; do
-  for b in build/${t}_artefacts/Release/VST3/Mikser\ *.vst3; do [ -d "$b" ] && cp -R "$b" "$STAGE/VST3/" && n=$((n+1)); done
-  for b in build/${t}_artefacts/Release/AU/Mikser\ *.component; do [ -d "$b" ] && cp -R "$b" "$STAGE/Components/" && n=$((n+1)); done
+  # only bundles that were really built (CMake lays out an empty bundle for every plugin, also the ones a quick build skips)
+  for b in build/${t}_artefacts/Release/VST3/Mikser\ *.vst3; do [ -f "$b/Contents/MacOS/$(basename "$b" .vst3)" ] && cp -R "$b" "$STAGE/VST3/" && n=$((n+1)); done
+  for b in build/${t}_artefacts/Release/AU/Mikser\ *.component; do [ -f "$b/Contents/MacOS/$(basename "$b" .component)" ] && cp -R "$b" "$STAGE/Components/" && n=$((n+1)); done
 done
 [ "$n" -gt 0 ] || { echo "No built plugins found. Run scripts/build-mac.sh first."; exit 1; }
 # sign ad hoc so Apple Silicon loads them; the installer signs again on the user's Mac

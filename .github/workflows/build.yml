@@ -15,6 +15,10 @@ on:
         description: "Build macOS (about 30-40 minutes)"
         type: boolean
         default: true
+      only:
+        description: "Quick test: build only this plugin, e.g. Pinsel (about 10 minutes, not for release). Empty = all"
+        type: string
+        default: ""
   push:
     branches: [ main ]
     tags: [ 'v*' ]
@@ -33,6 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
+        if: ${{ inputs.only == '' }}
         with:
           path: |
             build
@@ -40,10 +45,14 @@ jobs:
           key: win-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: win-${{ hashFiles('CMakeLists.txt') }}-
       - name: Configure
-        run: cmake -B build -A x64 -DFATBOARD_LTO=ON
+        run: cmake -B build -A x64 -DFATBOARD_LTO=${{ inputs.only == '' && 'ON' || 'OFF' }}
       - name: Build
         shell: bash
-        run: cmake --build build --config Release --parallel --target $TARGETS
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          if [ -n "$ONLY" ]; then TARGETS="${ONLY}_All"; fi
+          cmake --build build --config Release --parallel --target $TARGETS
       - name: NSIS
         shell: pwsh
         run: |
@@ -65,6 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
+        if: ${{ inputs.only == '' }}
         with:
           path: |
             build
@@ -72,9 +82,13 @@ jobs:
           key: mac-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: mac-${{ hashFiles('CMakeLists.txt') }}-
       - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DFATBOARD_LTO=ON
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DFATBOARD_LTO=${{ inputs.only == '' && 'ON' || 'OFF' }}
       - name: Build
-        run: cmake --build build --config Release --parallel "$(sysctl -n hw.ncpu)" --target $TARGETS
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          if [ -n "$ONLY" ]; then TARGETS="${ONLY}_All"; fi
+          cmake --build build --config Release --parallel "$(sysctl -n hw.ncpu)" --target $TARGETS
       - name: Package
         run: |
           sh scripts/package-mac.sh

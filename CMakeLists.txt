@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Fatboard VERSION 0.15.0 LANGUAGES C CXX)
+project(Fatboard VERSION 0.16.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -505,7 +505,7 @@ juce_add_plugin(Pinsel
   VST3_CATEGORIES Fx Delay Reverb
   AU_MAIN_TYPE kAudioUnitType_Effect)
 target_sources(Pinsel PRIVATE
-  Source/Pinsel/PinselPlugin.cpp Source/Pinsel/PinselProcessor.h Source/Pinsel/PinselEngine.h Source/Common/FatboardKit.h
+  Source/Pinsel/PinselPlugin.cpp Source/Pinsel/PinselProcessor.h Source/Pinsel/PinselEngine.h Source/Pinsel/PinselAlign.h Source/Common/FatboardKit.h
   ${FATBOARD_COMMON_SOURCES})
 fatboard_configure(Pinsel)
 target_include_directories(Pinsel PRIVATE Source/Pinsel Source/Echo Source/Verb)
@@ -584,6 +584,9 @@ if(FATBOARD_BUILD_TESTS)
     target_include_directories(${t}Test PRIVATE Source/${t})
     set_target_properties(${t}Test PROPERTIES CXX_STANDARD 17)
   endforeach()
+  add_executable(PinselAlignTest Tests/PinselAlignTest.cpp)
+  target_include_directories(PinselAlignTest PRIVATE Source/Pinsel)
+  set_target_properties(PinselAlignTest PROPERTIES CXX_STANDARD 17)
   add_executable(PinselTest Tests/PinselTest.cpp)
   target_include_directories(PinselTest PRIVATE Source/Pinsel Source/Echo Source/Verb)
   set_target_properties(PinselTest PROPERTIES CXX_STANDARD 17)

@@ -1,4 +1,5 @@
-// Pinsel ("Mikser Paint") – the processor: follows the song position, holds the vocal files that were dropped in
+// Pinsel ("Mikser Paint") – the processor: follows the song position, turns an effect held down while the song runs into a mark
+// that plays by itself from then on, holds the vocal files that were dropped in
 // (their picture is there at once, and the plugin can play them by itself), draws along with whatever else runs
 // through the track, and hands the painted regions to the engine. Engine: PinselEngine.h.
 #pragma once
@@ -80,12 +81,26 @@ public:
         engine.setTempo (tempo);
         for (int f = 0; f < PinselEngine::numFx; ++f) engine.setMix (f, value (mixId (f)));
 
+        const bool jumped = play && wasPlaying && std::abs (ppq - expected) > 0.05; const double lastEnd = expected;
         if (play)
         {
             previewOn.store (false);                                                                  // the song runs: the DAW decides where
-            if (! wasPlaying || std::abs (ppq - expected) > 0.05) runStart.store (ppq);
+            if (! wasPlaying || jumped) runStart.store (ppq);
             expected = ppq + (double) n * bps;
             record (b, ch, n, ppq, bps);
+        }
+        // an effect held down while the song runs: it sounds now, and where it was held becomes a mark
+        for (int f = 0; f < PinselEngine::numFx; ++f)
+        {
+            const bool down = held[f].load(), shot = oneShotBeats (f) > 0.0;
+            if (! down) spent[f] = false;
+            if (liveOn[f])
+            {
+                if (jumped || ! play)                                     finishTap (f, shot ? liveStart[f] + oneShotBeats (f) : lastEnd);
+                else if (shot && ppq >= liveStart[f] + oneShotBeats (f))  finishTap (f, liveStart[f] + oneShotBeats (f));
+                else if (! shot && ! down)                                finishTap (f, ppq);
+            }
+            if (play && down && ! liveOn[f] && ! spent[f]) { liveOn[f] = true; spent[f] = shot; liveStart[f] = ppq; liveShown[f].store (ppq); }
         }
         wasPlaying = play;
 
@@ -104,8 +119,28 @@ public:
             if (previewBeat >= end) previewOn.store (false);
             return;
         }
-        engine.process (b.getArrayOfWritePointers(), ch, n, ppq, bps, play && isOn (kActive), audioRegs.data(), audioCount);
+        int count = 0;
+        for (int i = 0; i < audioCount; ++i) if (! liveOn[audioRegs[(size_t) i].fx]) scratch[(size_t) count++] = audioRegs[(size_t) i];      // a held effect takes over from its own marks
+        for (int f = 0; f < PinselEngine::numFx; ++f) if (liveOn[f]) scratch[(size_t) count++] = { liveStart[f], oneShotBeats (f) > 0.0 ? liveStart[f] + oneShotBeats (f) : 1.0e12, f };
+        engine.process (b.getArrayOfWritePointers(), ch, n, ppq, bps, play && isOn (kActive), scratch.data(), count);
         if (known) beatNow.store (ppq + (play ? (double) n * bps : 0.0));                              // also while stopped: click in the DAW's timeline and the plugin shows it
+    }
+
+    // ---- holding an effect while the song runs (any thread) ----
+    /** Tape Stop and DJ Spin need to know how long they last: one tap is one beat. The others last as long as they are held. */
+    static double oneShotBeats (int fx) { return fx == PinselEngine::Tape || fx == PinselEngine::Spin ? 1.0 : 0.0; }
+    void press (int fx)        { if (fx >= 0 && fx < PinselEngine::numFx) held[fx].store (true); }
+    void release (int fx)      { if (fx >= 0 && fx < PinselEngine::numFx) held[fx].store (false); }
+    bool isHeld (int fx) const { return held[fx].load(); }
+    /** Where the mark that is being made right now began, or a negative number. */
+    double liveFrom (int fx) const { return liveShown[fx].load(); }
+    /** The marks finished since the last call, as they were held (message thread). */
+    std::vector<Region> collectTaps()
+    {
+        std::vector<Region> out; int s1, n1, s2, n2; tapFifo.prepareToRead (tapFifo.getNumReady(), s1, n1, s2, n2);
+        for (int i = 0; i < n1; ++i) out.push_back (tapBuf[(size_t) (s1 + i)]);
+        for (int i = 0; i < n2; ++i) out.push_back (tapBuf[(size_t) (s2 + i)]);
+        tapFifo.finishedRead (n1 + n2); return out;
     }
 
     // ---- regions (message thread) ----
@@ -267,6 +302,13 @@ public:
 
 private:
     struct Pending { juce::String path; double start; bool placed; };
+    /** Audio thread: the held effect ends here. */
+    void finishTap (int f, double end)
+    {
+        liveOn[f] = false; liveShown[f].store (-1.0); if (end - liveStart[f] < 1.0e-3) return;
+        int s1, n1, s2, n2; tapFifo.prepareToWrite (1, s1, n1, s2, n2); if (n1 + n2 < 1) return;
+        tapBuf[(size_t) (n1 > 0 ? s1 : s2)] = { liveStart[f], end, f }; tapFifo.finishedWrite (1);
+    }
     void changed() { updateHostDisplay (juce::AudioProcessor::ChangeDetails().withNonParameterStateChanged (true)); }
 
     void loadPending()
@@ -352,6 +394,11 @@ private:
     mutable juce::SpinLock lock;
     std::vector<Region> regions;                                   // the painted regions (guarded by lock)
     std::array<Region, (size_t) maxRegions> audioRegs {}; int audioCount = 0;   // the audio thread's own copy
+
+    std::array<Region, (size_t) (maxRegions + PinselEngine::numFx)> scratch {};
+    std::atomic<bool> held[PinselEngine::numFx] {}; std::atomic<double> liveShown[PinselEngine::numFx] { -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0 };
+    bool liveOn[PinselEngine::numFx] = {}, spent[PinselEngine::numFx] = {}; double liveStart[PinselEngine::numFx] = {};
+    juce::AbstractFifo tapFifo { 64 }; std::array<Region, 64> tapBuf {};
 
     mutable juce::SpinLock clipLock;                               // changes on the message thread take it; the audio thread only tries
     std::vector<std::unique_ptr<Clip>> clips; std::vector<Pending> pending;

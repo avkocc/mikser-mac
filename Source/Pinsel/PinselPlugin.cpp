@@ -14,9 +14,8 @@ namespace
         { "DJ Spin",   FatboardColours::magenta, false } };
 }
 
-/** The song as a strip: the vocal as a waveform, bar numbers on top, the painted regions in their colours.
-    Drag on an empty spot = paint the chosen effect. Drag a region = move it, its edges = resize. Right-click or double-click = delete.
-    Click the bar numbers or an empty spot = the plugin plays the vocal from there. The name tag of a vocal file can be dragged. */
+/** The song as a strip, a mirror of the DAW's timeline: what runs through the track draws itself, the marks sit on it in their colours.
+    Marks are made by holding an effect while the song runs. Here they can be corrected: drag = move, edges = resize, right-click or double-click = remove. */
 class PaintView : public juce::Component
 {
 public:
@@ -28,22 +27,11 @@ public:
     }
     std::function<void()> onChange;                             // regions, files or selection changed
     std::function<void (const juce::String&)> onMessage;        // something worth telling
-    std::function<void (double)> onPlayFrom;                    // "play from this beat"
-    std::function<void (const Region&)> onAudition;             // a region was painted or changed: let it be heard
 
     int  countOf (int fx) const { int n = 0; for (const auto& r : regions) n += r.fx == fx ? 1 : 0; return n; }
     int  total() const          { return (int) regions.size(); }
     bool hasSelection() const   { return selected >= 0 && selected < (int) regions.size(); }
     bool canUndo() const        { return ! undoStack.empty(); }
-    void setDropOver (bool over) { if (over != dropOver) { dropOver = over; repaint(); } }
-
-    /** A brush was clicked: it becomes the effect you paint with, and a selected region changes to it. */
-    void setBrush (int fx)
-    {
-        proc.view.brush = fx;
-        if (hasSelection() && regions[(size_t) selected].fx != fx) { remember(); regions[(size_t) selected].fx = fx; commit(); if (onAudition) onAudition (regions[(size_t) selected]); }
-        repaint();
-    }
     void undo()        { if (undoStack.empty()) return; regions = undoStack.back(); undoStack.pop_back(); selected = -1; commit(); }
     void clearAll()    { if (regions.empty()) return; remember(); regions.clear(); selected = -1; commit(); }
     void removeSelected() { if (! hasSelection()) return; remember(); regions.erase (regions.begin() + selected); selected = -1; commit(); }
@@ -63,6 +51,20 @@ public:
     void tick()
     {
         if (proc.getStateStamp() != stamp) { stamp = proc.getStateStamp(); regions = proc.getRegions(); selected = -1; undoStack.clear(); if (onChange) onChange(); repaint(); }
+        // what was held since the last look becomes a mark: on the 1/16 grid, and it replaces older marks of the same effect under it
+        const auto taps = proc.collectTaps();
+        if (! taps.empty())
+        {
+            remember();
+            for (auto t : taps)
+            {
+                const double len = PinselProcessor::oneShotBeats (t.fx);
+                t.start = juce::jmax (0.0, std::round (t.start * 4.0) / 4.0); t.end = len > 0.0 ? t.start + len : juce::jmax (t.start + 0.25, std::round (t.end * 4.0) / 4.0);
+                regions.erase (std::remove_if (regions.begin(), regions.end(), [&] (const Region& r) { return r.fx == t.fx && r.start < t.end && r.end > t.start; }), regions.end());
+                if ((int) regions.size() < PinselProcessor::maxRegions) regions.push_back (t);
+            }
+            selected = -1; commit();
+        }
         if (++syncTick >= 15)
         {   // twice a second: a file without a place is compared with the running song
             syncTick = 0; proc.refreshClips();
@@ -79,7 +81,7 @@ public:
         }
         const bool play = proc.isPlaying() || proc.isPreviewing(); const double beat = proc.getBeat(); const bool went = std::abs (beat - shownBeat) > 1.0e-6;
         auto& v = proc.view;
-        if (went && v.follow && mode == Mode::None && (beat < v.start || beat >= v.start + v.length)) v.start = juce::jmax (0.0, std::floor (beat / v.length) * v.length);
+        if (went && mode == Mode::None && (beat < v.start || beat >= v.start + v.length)) v.start = juce::jmax (0.0, std::floor (beat / v.length) * v.length);
         bool lit = false; for (int f = 0; f < PinselEngine::numFx; ++f) lit |= proc.engine.getActivity (f) > 0.0f;
         if (play || play != wasPlaying || went || lit != wasLit) { wasPlaying = play; shownBeat = beat; wasLit = lit; repaint(); }
     }
@@ -133,9 +135,9 @@ public:
             if (! proc.hasPicture())
             {
                 auto text = main.withSizeKeepingCentre (main.getWidth(), 64.0f);
-                g.setColour (bone); g.setFont (FatboardLookAndFeel::display (19.0f)); g.drawText ("Drop your vocal file here", text.removeFromTop (30.0f), juce::Justification::centred, false);
+                g.setColour (bone); g.setFont (FatboardLookAndFeel::display (19.0f)); g.drawText ("Press play in your DAW", text.removeFromTop (30.0f), juce::Justification::centred, false);
                 g.setColour (grey); g.setFont (FatboardLookAndFeel::body (12.5f));
-                g.drawText ("The waveform is there at once. No file at hand? Press play in your DAW and I draw what runs through the track.", text, juce::Justification::centred, false);
+                g.drawText ("Hold an effect down while the word plays. From then on it is there by itself.", text, juce::Justification::centred, false);
             }
 
             // ---- region frames and name tags on top
@@ -149,6 +151,15 @@ public:
                 g.setFont (FatboardLookAndFeel::displayBold (9.5f)); const juce::String name = juce::String (fx.name).toUpperCase();
                 const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), name) + 12.0f;
                 if (box.getWidth() >= tw + 2.0f) { const auto tag = juce::Rectangle<float> (box.getX() + 2.0f, box.getY(), tw, 15.0f); g.setColour (fx.colour); g.fillRect (tag); g.setColour (black); g.drawText (name, tag, juce::Justification::centred, false); }
+            }
+
+            // ---- the mark that is being held right now grows with the song
+            for (int f = 0; f < PinselEngine::numFx; ++f)
+            {
+                const double from = proc.liveFrom (f); if (from < 0.0) continue;
+                const double len = PinselProcessor::oneShotBeats (f), to = len > 0.0 ? from + len : juce::jmax (from, proc.getBeat());
+                const auto box = juce::Rectangle<float> (x (from), main.getY(), juce::jmax (2.0f, x (to) - x (from)), main.getHeight());
+                g.setColour (fxInfo[f].colour.withAlpha (0.4f)); g.fillRoundedRectangle (box, 3.0f); g.setColour (fxInfo[f].colour); g.drawRoundedRectangle (box, 3.0f, 1.5f);
             }
 
             // ---- the vocal files: a line under each one and its name, which is also its handle
@@ -174,13 +185,6 @@ public:
         const auto win = juce::Rectangle<float> (overview.getX() + (float) (v.start / all) * overview.getWidth(), overview.getY(), juce::jmax (8.0f, (float) (v.length / all) * overview.getWidth()), overview.getHeight()).getIntersection (overview);
         g.setColour (bone.withAlpha (0.16f)); g.fillRoundedRectangle (win, 3.0f); g.setColour (bone.withAlpha (0.7f)); g.drawRoundedRectangle (win.reduced (0.5f), 3.0f, 1.0f);
         const float sx = overview.getX() + (float) (proc.getBeat() / all) * overview.getWidth(); if (sx <= overview.getRight()) { g.setColour (bone); g.fillRect (sx - 0.5f, overview.getY(), 1.0f, overview.getHeight()); }
-
-        if (dropOver)
-        {
-            const auto frame = getLocalBounds().toFloat().reduced (3.0f);
-            g.setColour (black.withAlpha (0.6f)); g.fillRoundedRectangle (frame, 10.0f); g.setColour (bone); g.drawRoundedRectangle (frame, 10.0f, 2.0f);
-            g.setFont (FatboardLookAndFeel::display (19.0f)); g.drawText ("Let go to load the vocal", frame, juce::Justification::centred, false);
-        }
     }
 
     void resized() override { layoutAreas(); }
@@ -189,11 +193,10 @@ public:
     {
         layoutAreas();
         if (tagAt (e.position) >= 0) { setMouseCursor (juce::MouseCursor::DraggingHandCursor); return; }
-        if (ruler.contains (e.position)) { setMouseCursor (juce::MouseCursor::PointingHandCursor); return; }
         const auto hit = hitTest (e.position);
         setMouseCursor (hit.part == Part::Left || hit.part == Part::Right ? juce::MouseCursor::LeftRightResizeCursor
                         : hit.part == Part::Body ? juce::MouseCursor::DraggingHandCursor
-                        : main.contains (e.position) ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+                        : juce::MouseCursor::NormalCursor);
     }
     void mouseDown (const juce::MouseEvent& e) override
     {
@@ -204,7 +207,6 @@ public:
             if (e.mods.isPopupMenu()) { clipMenu (tag); return; }
             mode = Mode::Clip; clipIndex = tag; clipGrabStart = proc.clip (tag).start; grabBeat = beatAt (e.position.x); return;
         }
-        if (ruler.contains (e.position)) { if (! e.mods.isPopupMenu() && onPlayFrom) onPlayFrom (juce::jmax (0.0, beatAt (e.position.x))); return; }
         if (! main.contains (e.position)) return;
         const auto hit = hitTest (e.position);
         if (hit.index >= 0 && (e.mods.isPopupMenu() || e.getNumberOfClicks() > 1)) { selected = hit.index; removeSelected(); return; }
@@ -213,13 +215,10 @@ public:
         {
             selected = hit.index; grabbed = regions[(size_t) selected]; grabBeat = beatAt (e.position.x);
             mode = hit.part == Part::Left ? Mode::Left : hit.part == Part::Right ? Mode::Right : Mode::Move;
-            proc.view.brush = grabbed.fx;
             if (onChange) onChange();
             repaint(); return;
         }
-        if ((int) regions.size() >= PinselProcessor::maxRegions) return;
-        downBeat = juce::jmax (0.0, beatAt (e.position.x));
-        anchor = snap (downBeat, e); regions.push_back ({ anchor, anchor, proc.view.brush }); selected = (int) regions.size() - 1; mode = Mode::Create; repaint();
+        if (selected >= 0) { selected = -1; if (onChange) onChange(); repaint(); }          // empty ground: nothing is made here, marks come from holding an effect
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
@@ -235,8 +234,7 @@ public:
         }
         if (mode == Mode::None || ! hasSelection()) return;
         auto& r = regions[(size_t) selected]; const double b = beatAt (e.position.x), shortest = 1.0 / 32.0;
-        if (mode == Mode::Create) { const double c = juce::jmax (0.0, snap (b, e)); r.start = juce::jmin (anchor, c); r.end = juce::jmax (anchor, c); }
-        else if (mode == Mode::Move) { const double len = grabbed.end - grabbed.start, s = juce::jmax (0.0, snap (grabbed.start + (b - grabBeat), e)); r.start = s; r.end = s + len; }
+        if (mode == Mode::Move) { const double len = grabbed.end - grabbed.start, s = juce::jmax (0.0, snap (grabbed.start + (b - grabBeat), e)); r.start = s; r.end = s + len; }
         else if (mode == Mode::Left)  r.start = juce::jlimit (0.0, r.end - shortest, snap (b, e));
         else if (mode == Mode::Right) r.end = juce::jmax (r.start + shortest, snap (b, e));
         moved = true; repaint();
@@ -246,17 +244,7 @@ public:
         const auto was = mode; mode = Mode::None;
         if (was == Mode::Scroll || was == Mode::None) return;
         if (was == Mode::Clip) { if (moved) { commit(); if (onMessage) onMessage ("Moved the vocal by hand. Right-click its name to let it find its place by itself again."); } return; }
-        if (was == Mode::Create && hasSelection() && regions[(size_t) selected].end - regions[(size_t) selected].start < 1.0 / 32.0)
-        {   // a plain click on an empty spot paints nothing: it plays from there
-            regions.pop_back(); selected = -1; if (onChange) onChange();
-            repaint(); if (onPlayFrom) onPlayFrom (downBeat);
-            return;
-        }
-        if (was == Mode::Create || moved)
-        {
-            undoStack.push_back (before); if (undoStack.size() > 40) undoStack.erase (undoStack.begin());
-            commit(); if (hasSelection() && onAudition) onAudition (regions[(size_t) selected]);
-        }
+        if (moved) { undoStack.push_back (before); if (undoStack.size() > 40) undoStack.erase (undoStack.begin()); commit(); }
     }
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
@@ -268,12 +256,11 @@ public:
     {
         if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) { removeSelected(); return true; }
         if (k == juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 0)) { undo(); return true; }
-        if (k == juce::KeyPress::spaceKey && proc.numClips() > 0 && ! proc.isPlaying()) { if (proc.isPreviewing()) proc.stopPreview(); else if (onPlayFrom) onPlayFrom (proc.getBeat()); return true; }
         return false;
     }
 
 private:
-    enum class Mode { None, Create, Move, Left, Right, Scroll, Clip };
+    enum class Mode { None, Move, Left, Right, Scroll, Clip };
     enum class Part { None, Body, Left, Right };
     struct Hit { int index = -1; Part part = Part::None; };
 
@@ -336,160 +323,115 @@ private:
 
     PinselProcessor& proc;
     std::vector<Region> regions, before; std::vector<std::vector<Region>> undoStack;
-    int selected = -1, stamp = 0, clipIndex = 0, syncTick = 0; Mode mode = Mode::None; bool moved = false, wasPlaying = false, wasLit = false, dropOver = false;
-    double anchor = 0.0, grabBeat = 0.0, shownBeat = -1.0, clipGrabStart = 0.0, downBeat = 0.0; Region grabbed;
+    int selected = -1, stamp = 0, clipIndex = 0, syncTick = 0; Mode mode = Mode::None; bool moved = false, wasPlaying = false, wasLit = false;
+    double grabBeat = 0.0, shownBeat = -1.0, clipGrabStart = 0.0; Region grabbed;
     juce::Rectangle<float> ruler, main, overview;
 };
 
-class PinselEditor : public FatboardEditorBase, public juce::FileDragAndDropTarget
+/** One effect, big enough to hit without looking: held down = the effect sounds for as long as it is held. */
+class Pad : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    Pad (int number, const FxInfo& fx) : index (number), info (fx) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    std::function<void (bool)> onHold;
+    void set (float litNow, int marksNow, bool downNow) { if (std::abs (litNow - lit) > 0.02f || marksNow != marks || downNow != down) { lit = litNow; marks = marksNow; down = downNow; repaint(); } }
+    void mouseDown (const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu() && onHold) onHold (true); }
+    void mouseUp (const juce::MouseEvent&) override     { if (onHold) onHold (false); }
+    void paint (juce::Graphics& g) override
+    {
+        using namespace FatboardColours;
+        const auto r = getLocalBounds().toFloat(); const float on = juce::jmax (lit, down ? 1.0f : 0.0f);
+        FatboardLookAndFeel::drawInlay (g, r, 12.0f);
+        const auto face = r.reduced (4.0f);
+        g.setColour (info.colour.withAlpha (0.14f + 0.78f * on)); g.fillRoundedRectangle (face, 9.0f);
+        g.setColour (info.colour.withAlpha (0.55f + 0.45f * on)); g.drawRoundedRectangle (face.reduced (0.75f), 9.0f, 1.5f);
+        g.setColour (on > 0.5f ? black : bone); g.setFont (FatboardLookAndFeel::display (17.0f)); g.drawText (info.name, face, juce::Justification::centred, false);
+        g.setFont (FatboardLookAndFeel::displayBold (9.5f)); g.setColour ((on > 0.5f ? black : bone).withAlpha (0.7f));
+        g.drawText (juce::String (index + 1), face.reduced (10.0f, 7.0f), juce::Justification::topLeft, false);
+        if (marks > 0) g.drawText (juce::String (marks) + (marks == 1 ? " mark" : " marks"), face.reduced (10.0f, 7.0f), juce::Justification::bottomRight, false);
+        g.drawText (PinselProcessor::oneShotBeats (index) > 0.0 ? "tap" : "hold", face.reduced (10.0f, 7.0f), juce::Justification::bottomLeft, false);
+    }
+private:
+    int index; FxInfo info; float lit = 0.0f; int marks = 0; bool down = false;
+};
+
+class PinselEditor : public FatboardEditorBase
 {
 public:
     explicit PinselEditor (PinselProcessor& p)
-        : FatboardEditorBase (p, FatboardColours::ice, "Paint", "PAINT IT", "ON THE WORD.",
-                              "Drop your vocal in, pick an effect, drag over a word. Click the bar numbers to hear it from there. Right-click deletes, the wheel zooms."),
+        : FatboardEditorBase (p, FatboardColours::ice, "Paint", "HOLD IT", "ON THE WORD.",
+                              "Let the song run in your DAW and hold an effect while the word plays. Keys 1 to 7 work too. Wrong spot? Drag the mark or right-click it."),
           proc (p), view (p)
     {
-        formats.registerBasicFormats();
+        static const char* tips[PinselEngine::numFx] = {
+            "A quarter-note echo that keeps repeating after the word", "An eighth-note echo that jumps left and right", "A long hall on this word only",
+            "Repeats the first 1/16 for as long as you hold", "One tap: the tape slows down to a stop over one beat", "Pitched down, dark and driven",
+            "One tap: the record is thrown backwards for one beat" };
         for (int f = 0; f < PinselEngine::numFx; ++f)
         {
-            looks.add (new FatboardLookAndFeel (fxInfo[f].colour));
-            auto* b = brushes.add (new juce::TextButton (fxInfo[f].name)); b->setLookAndFeel (looks[f]); b->setClickingTogglesState (true); b->setRadioGroupId (71);
-            b->onClick = [this, f] { if (brushes[f]->getToggleState()) view.setBrush (f); };
-            addAndMakeVisible (b);
+            auto* pad = pads.add (new Pad (f, fxInfo[f])); pad->setTooltip (tips[f]);
+            pad->onHold = [this, f] (bool down) { hold (f, down); };
+            addAndMakeVisible (pad);
         }
-        brushes[0]->setTooltip ("A quarter-note echo that keeps repeating after the word");
-        brushes[1]->setTooltip ("An eighth-note echo that jumps left and right");
-        brushes[2]->setTooltip ("A long hall on this word only");
-        brushes[3]->setTooltip ("Repeats the first 1/16 of the region until it ends");
-        brushes[4]->setTooltip ("The tape slows down to a stop over the region");
-        brushes[5]->setTooltip ("Pitched down, dark and driven");
-        brushes[6]->setTooltip ("Throws the record backwards: what was just said runs in reverse");
-
-        loadButton.setTooltip ("Choose the vocal file. Or drag it into this window."); loadButton.onClick = [this] { choose(); };
-        playButton.setTooltip ("Plays the vocal with its effects from where the line stands, while the DAW is stopped. Needs the vocal file."); playButton.onClick = [this] { if (proc.isPreviewing()) proc.stopPreview(); else playFrom (proc.getBeat()); };
-        auditionButton.setClickingTogglesState (true); auditionButton.setToggleState (proc.view.audition, juce::dontSendNotification);
-        auditionButton.setTooltip ("After you paint or change a region you hear it right away (while the DAW is stopped)"); auditionButton.onClick = [this] { proc.view.audition = auditionButton.getToggleState(); };
-        snapButton.setClickingTogglesState (true); snapButton.setToggleState (proc.view.snap, juce::dontSendNotification); snapButton.setTooltip ("Regions land on 1/16 notes. Hold Alt while dragging to place them freely.");
-        snapButton.onClick = [this] { proc.view.snap = snapButton.getToggleState(); };
-        followButton.setClickingTogglesState (true); followButton.setToggleState (proc.view.follow, juce::dontSendNotification); followButton.setTooltip ("The view goes where the DAW's play position goes");
-        followButton.onClick = [this] { proc.view.follow = followButton.getToggleState(); };
-        zoomOut.onClick = [this] { view.zoomButton (2.0); }; zoomIn.onClick = [this] { view.zoomButton (0.5); }; fitButton.onClick = [this] { view.fit(); };
-        fitButton.setTooltip ("Show the whole song");
-        undoButton.onClick = [this] { view.undo(); }; deleteButton.onClick = [this] { view.removeSelected(); }; clearButton.onClick = [this] { view.clearAll(); };
-        deleteButton.setTooltip ("Remove the selected region (or right-click it)"); clearButton.setTooltip ("Remove every region. Undo brings them back.");
-        for (auto* b : { &loadButton, &playButton, &auditionButton, &snapButton, &followButton, &zoomOut, &zoomIn, &fitButton, &undoButton, &deleteButton, &clearButton }) addAndMakeVisible (b);
+        undoButton.onClick = [this] { view.undo(); }; clearButton.onClick = [this] { view.clearAll(); };
+        undoButton.setTooltip ("Takes back the last mark or change"); clearButton.setTooltip ("Removes every mark. Undo brings them back.");
+        addAndMakeVisible (undoButton); addAndMakeVisible (clearButton);
         addAndMakeVisible (view);
         view.onChange = [this] { refresh(); };
         view.onMessage = [this] (const juce::String& text) { say (text); };
-        view.onPlayFrom = [this] (double beat) { playFrom (beat); };
-        view.onAudition = [this] (const PinselProcessor::Region& r)
-        {
-            if (! proc.view.audition || proc.numClips() == 0 || proc.isPlaying()) return;
-            proc.startPreview (juce::jmax (0.0, r.start - 1.0), r.end + (fxInfo[r.fx].rings ? 4.0 : 1.0));
-        };
+        setWantsKeyboardFocus (true);
         refresh(); start (1040, 620);
     }
-    ~PinselEditor() override { proc.stopPreview(); for (auto* b : brushes) b->setLookAndFeel (nullptr); }
+    ~PinselEditor() override { for (int f = 0; f < PinselEngine::numFx; ++f) proc.release (f); }
 
-    // ---- a file dragged in from the DAW's browser, Finder or Explorer
-    bool isInterestedInFileDrag (const juce::StringArray& files) override { for (const auto& f : files) if (formats.findFormatForFileExtension (juce::File (f).getFileExtension()) != nullptr) return true; return false; }
-    void fileDragEnter (const juce::StringArray&, int, int) override { view.setDropOver (true); }
-    void fileDragExit (const juce::StringArray&) override             { view.setDropOver (false); }
-    void filesDropped (const juce::StringArray& files, int, int) override { view.setDropOver (false); load (files); }
-
-    /** Loads vocal files (also used by the Load button). */
-    void load (const juce::StringArray& files)
+    // keys 1 to 7 are the seven effects
+    bool keyPressed (const juce::KeyPress& k) override { const int c = k.getKeyCode(); return c >= '1' && c < '1' + PinselEngine::numFx; }
+    bool keyStateChanged (bool) override
     {
-        const bool fresh = view.total() == 0 && ! proc.hasPicture();        // nothing there yet: what gets painted now belongs to this file
-        juce::String problem; int loaded = 0, first = proc.numClips();
-        for (const auto& path : files)
+        bool mine = false;
+        for (int f = 0; f < PinselEngine::numFx; ++f)
         {
-            const juce::File f (path); if (formats.findFormatForFileExtension (f.getFileExtension()) == nullptr) continue;
-            const auto err = proc.addClip (f, fresh); if (err.isEmpty()) ++loaded; else problem = err;
+            const bool down = juce::KeyPress::isKeyCurrentlyDown ('1' + f);
+            if (down != keyDown[(size_t) f]) { keyDown[(size_t) f] = down; hold (f, down); mine = true; }
         }
-        if (loaded > 0)
-        {
-            view.fit(); bool waiting = false; for (int i = first; i < proc.numClips(); ++i) waiting |= ! proc.clip (i).placed;
-            say (waiting ? "The vocal is in. Paint right away. Press play in your DAW for a few beats and it snaps to its place in the song."
-                         : "The vocal is in and sits where it belongs in the song.");
-        }
-        else say (problem.isNotEmpty() ? problem : juce::String ("That is not an audio file I can read (WAV, AIFF, FLAC, MP3)."));
-        refresh();
+        return mine;
     }
 
 private:
-    void choose()
+    void hold (int f, bool down)
     {
-        // start where the last vocal came from; the first time, where FL Studio keeps its recordings
-        static juce::File lastFolder;
-        if (proc.numClips() > 0) lastFolder = proc.clip (proc.numClips() - 1).file.getParentDirectory();
-        if (! lastFolder.isDirectory()) { const auto fl = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Image-Line/FL Studio/Audio/Recorded"); lastFolder = fl.isDirectory() ? fl : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory); }
-        chooser = std::make_unique<juce::FileChooser> ("Choose the vocal", lastFolder, formats.getWildcardForAllFormats());
-        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
-                              [safe = juce::Component::SafePointer<PinselEditor> (this)] (const juce::FileChooser& fc)
-                              { if (safe == nullptr) return; juce::StringArray paths; for (const auto& f : fc.getResults()) paths.add (f.getFullPathName()); if (! paths.isEmpty()) safe->load (paths); });
+        if (down) { proc.press (f); proc.view.brush = f; if (! proc.isPlaying()) say ("The song is not running. Press play in your DAW, then hold the effect on the word."); }
+        else proc.release (f);
     }
-    void playFrom (double beat)
-    {
-        if (proc.numClips() == 0) { say ("To play from here inside the plugin I need the vocal file: drop it in. Until then the DAW's play button is the one."); return; }
-        if (proc.isPlaying())     { say ("The song is running: where it plays is set in the DAW's timeline. Stop it and I play from here."); return; }
-        proc.startPreview (beat);
-    }
-    void say (const juce::String& text) { message = text; messageUntil = juce::Time::getMillisecondCounter() + 9000u; }
+    void say (const juce::String& text) { message = text; messageUntil = juce::Time::getMillisecondCounter() + 7000u; }
 
     void layout (juce::Rectangle<int> r) override
     {
-        auto bar = r.removeFromTop (38);
-        loadButton.setBounds (bar.removeFromLeft (100)); bar.removeFromLeft (8); playButton.setBounds (bar.removeFromLeft (64)); bar.removeFromLeft (8); auditionButton.setBounds (bar.removeFromLeft (92)); bar.removeFromLeft (18);
-        snapButton.setBounds (bar.removeFromLeft (100)); bar.removeFromLeft (8); followButton.setBounds (bar.removeFromLeft (80)); bar.removeFromLeft (18);
-        zoomOut.setBounds (bar.removeFromLeft (40)); bar.removeFromLeft (6); zoomIn.setBounds (bar.removeFromLeft (40)); bar.removeFromLeft (6); fitButton.setBounds (bar.removeFromLeft (52));
-        clearButton.setBounds (bar.removeFromRight (96)); bar.removeFromRight (8); deleteButton.setBounds (bar.removeFromRight (76)); bar.removeFromRight (8); undoButton.setBounds (bar.removeFromRight (68));
-        r.removeFromTop (8);
-        auto cards = r.removeFromBottom (54); r.removeFromBottom (12);
+        auto row = r.removeFromBottom (30); r.removeFromBottom (10);
+        clearButton.setBounds (row.removeFromRight (96)); row.removeFromRight (8); undoButton.setBounds (row.removeFromRight (72));
+        auto tiles = r.removeFromBottom (104); r.removeFromBottom (12);
         view.setBounds (r);
-        const int w = cards.getWidth() / PinselEngine::numFx;
-        for (int f = 0; f < PinselEngine::numFx; ++f)
-        {
-            auto c = cards.removeFromLeft (w).reduced (4, 0);
-            brushes[f]->setBounds (c.removeFromTop (40)); stripes[(size_t) f] = c.removeFromTop (12).withSizeKeepingCentre (c.getWidth() - 44, 4);
-        }
-    }
-    void paintContent (juce::Graphics& g, juce::Rectangle<int>) override
-    {
-        // under each brush: a line in its colour, lit while that effect is sounding
-        for (int f = 0; f < PinselEngine::numFx; ++f)
-        {
-            const float live = shown[(size_t) f]; const auto s = stripes[(size_t) f].toFloat();
-            if (live > 0.02f) { g.setColour (fxInfo[f].colour.withAlpha (0.35f * live)); g.fillRoundedRectangle (s.expanded (3.0f), 5.0f); }
-            g.setColour (FatboardLookAndFeel::inkFor (fxInfo[f].colour).withAlpha (0.55f + 0.45f * live)); g.fillRoundedRectangle (s, 2.0f);
-        }
+        const int w = tiles.getWidth() / PinselEngine::numFx;
+        for (int f = 0; f < PinselEngine::numFx; ++f) pads[f]->setBounds (tiles.removeFromLeft (w).reduced (3, 0));
     }
     void tick() override
     {
         view.tick();
-        bool change = false;
-        for (int f = 0; f < PinselEngine::numFx; ++f) { const float a = active() ? proc.engine.getActivity (f) : 0.0f; if (std::abs (a - shown[(size_t) f]) > 0.02f) { shown[(size_t) f] = a; change = true; } }
-        if (change) for (const auto& s : stripes) repaint (s.expanded (4));
-        if (brushes[proc.view.brush] != nullptr && ! brushes[proc.view.brush]->getToggleState()) brushes[proc.view.brush]->setToggleState (true, juce::dontSendNotification);
-        const bool pv = proc.isPreviewing(); if (pv != playShown) { playShown = pv; playButton.setButtonText (pv ? "Stop" : "Play"); }
-        const bool talking = message.isNotEmpty() && juce::Time::getMillisecondCounter() < messageUntil;
+        for (int f = 0; f < PinselEngine::numFx; ++f) pads[f]->set (active() ? proc.engine.getActivity (f) : 0.0f, view.countOf (f), proc.isHeld (f));
+        const bool talking = message.isNotEmpty() && juce::Time::getMillisecondCounter() < messageUntil && ! proc.isPlaying();
+        const int n = view.total();
         setStatus (! active() ? juce::String ("Bypassed.")
                    : talking ? message
-                   : juce::String (view.total()) + (view.total() == 1 ? " region" : " regions") + "   " + juce::String (proc.getBpm(), 1) + " BPM" + (proc.isPlaying() ? "   playing" : pv ? "   playing from the plugin" : ""), talking);
+                   : (proc.isPlaying() ? juce::String ("Song is running. Hold an effect on the word.") : juce::String ("Press play in your DAW."))
+                       + "\n" + juce::String (n) + (n == 1 ? " mark" : " marks") + "   " + juce::String (proc.getBpm(), 1) + " BPM", talking);
     }
-    void refresh()
-    {
-        for (int f = 0; f < PinselEngine::numFx; ++f) { const int n = view.countOf (f); brushes[f]->setButtonText (juce::String (fxInfo[f].name) + (n > 0 ? "  " + juce::String (n) : juce::String())); }
-        undoButton.setEnabled (view.canUndo()); deleteButton.setEnabled (view.hasSelection()); clearButton.setEnabled (view.total() > 0);
-    }
+    void refresh() { undoButton.setEnabled (view.canUndo()); clearButton.setEnabled (view.total() > 0); }
 
     PinselProcessor& proc; PaintView view;
-    juce::AudioFormatManager formats; std::unique_ptr<juce::FileChooser> chooser;
-    juce::OwnedArray<FatboardLookAndFeel> looks; juce::OwnedArray<juce::TextButton> brushes;
-    juce::TextButton loadButton { "Load vocal" }, playButton { "Play" }, auditionButton { "Audition" }, snapButton { "Snap 1/16" }, followButton { "Follow" }, zoomOut { "-" }, zoomIn { "+" }, fitButton { "Fit" },
-                     undoButton { "Undo" }, deleteButton { "Delete" }, clearButton { "Clear all" };
-    std::array<juce::Rectangle<int>, (size_t) PinselEngine::numFx> stripes {}; std::array<float, (size_t) PinselEngine::numFx> shown {};
-    juce::String message; juce::uint32 messageUntil = 0; bool playShown = false;
+    juce::OwnedArray<Pad> pads;
+    juce::TextButton undoButton { "Undo" }, clearButton { "Clear all" };
+    std::array<bool, (size_t) PinselEngine::numFx> keyDown {};
+    juce::String message; juce::uint32 messageUntil = 0;
 };
 
 juce::AudioProcessorEditor* PinselProcessor::createEditor() { return new PinselEditor (*this); }

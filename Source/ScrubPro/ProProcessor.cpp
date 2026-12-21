@@ -73,7 +73,7 @@ void ProProcessor::setPresence (float amount)
     pb0 = (1.0f + al * A) / a0; pb1 = -2.0f * c / a0; pb2 = (1.0f - al * A) / a0; pa1 = -2.0f * c / a0; pa2 = (1.0f - al / A) / a0;
 }
 
-void ProProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void ProProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
     auto& main = buffer;
@@ -102,7 +102,7 @@ void ProProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     licenseGate.process (main, license.isLicensed());
 }
 
-juce::AudioProcessorEditor* ProProcessor::createEditor() { return new ProEditor (*this); }
+juce::AudioProcessorEditor* ProProcessor::createEditor() { return new FatboardZoomEditor (*this, new ProEditor (*this), JucePlugin_Name); }
 
 void ProProcessor::getStateInformation (juce::MemoryBlock& destData)
 {

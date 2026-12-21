@@ -1,4 +1,5 @@
 #pragma once
+#include "FatboardWidgets.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <array>
@@ -8,7 +9,7 @@
     Built-in sounds so it works at once; drop your own WAV on a pad to replace one.
     With Rec on and FL playing, what you tap is written into a loop of 1/2/4 bars that plays back in time.
     Drag the grid out: it leaves as a MIDI file (kick 36, snare 38, hat 42, open hat 46 – the standard drum notes). */
-class TapProcessor : public juce::AudioProcessor
+class TapProcessor : public juce::AudioProcessor, public FatboardMetered
 {
 public:
     static constexpr int numPads = 4, maxEvents = 512, maxVoices = 16;
@@ -20,7 +21,8 @@ public:
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override { return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo(); }
-    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& m) override { meterTap.pre (b); processMain (b, m); meterTap.post (b); }
+    void processMain (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     using juce::AudioProcessor::processBlock;
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }

@@ -1,4 +1,5 @@
 #pragma once
+#include "FatboardWidgets.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "LicenseClient.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -6,7 +7,7 @@
 
 /** Passes the track through untouched. On Capture it waits for the next sound, grabs it,
     renders the clip (reverse swell, echo, stutter or spin) and can play it back (Preview) or hand it over as a WAV. */
-class SogProcessor : public juce::AudioProcessor, private juce::Timer
+class SogProcessor : public juce::AudioProcessor, public FatboardMetered, private juce::Timer
 {
 public:
     enum class State { Empty, Armed, Recording, Ready };
@@ -17,7 +18,8 @@ public:
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
-    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& m) override { meterTap.pre (b); processMain (b, m); meterTap.post (b); }
+    void processMain (juce::AudioBuffer<float>&, juce::MidiBuffer&);
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }

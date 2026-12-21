@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Fatboard VERSION 0.17.0 LANGUAGES C CXX)
+project(Fatboard VERSION 0.18.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -370,7 +370,7 @@ juce_add_plugin(Verb
   VST3_CATEGORIES Fx Reverb
   AU_MAIN_TYPE kAudioUnitType_Effect)
 target_sources(Verb PRIVATE
-  Source/Verb/VerbPlugin.cpp Source/Verb/VerbEngine.h Source/Common/FatboardKit.h
+  Source/Verb/VerbPlugin.cpp Source/Verb/VerbEngine.h Source/Verb/SpaceEngine.h Source/Common/FatboardKit.h
   ${FATBOARD_COMMON_SOURCES})
 fatboard_configure(Verb)
 target_include_directories(Verb PRIVATE Source/Verb)
@@ -431,6 +431,44 @@ target_sources(Comp PRIVATE
   ${FATBOARD_COMMON_SOURCES})
 fatboard_configure(Comp)
 target_include_directories(Comp PRIVATE Source/Comp)
+
+# ---- Multi ----
+juce_add_plugin(Multi
+  PRODUCT_NAME "Mikser Multiband"
+  COMPANY_NAME "Mikser by Avko"
+  BUNDLE_ID "com.fatboard.multi"
+  PLUGIN_MANUFACTURER_CODE Fatb
+  PLUGIN_CODE Fmlt
+  FORMATS ${FATBOARD_FORMATS}
+  IS_SYNTH FALSE
+  NEEDS_MIDI_INPUT FALSE
+  COPY_PLUGIN_AFTER_BUILD FALSE
+  VST3_CATEGORIES Fx Dynamics Mastering
+  AU_MAIN_TYPE kAudioUnitType_Effect)
+target_sources(Multi PRIVATE
+  Source/Multi/MultiPlugin.cpp Source/Multi/MultiEngine.h Source/Common/FatboardKit.h
+  ${FATBOARD_COMMON_SOURCES})
+fatboard_configure(Multi)
+target_include_directories(Multi PRIVATE Source/Multi)
+
+# ---- Loud ----
+juce_add_plugin(Loud
+  PRODUCT_NAME "Mikser Loudness"
+  COMPANY_NAME "Mikser by Avko"
+  BUNDLE_ID "com.fatboard.loud"
+  PLUGIN_MANUFACTURER_CODE Fatb
+  PLUGIN_CODE Flud
+  FORMATS ${FATBOARD_FORMATS}
+  IS_SYNTH FALSE
+  NEEDS_MIDI_INPUT FALSE
+  COPY_PLUGIN_AFTER_BUILD FALSE
+  VST3_CATEGORIES Fx Analyzer Mastering
+  AU_MAIN_TYPE kAudioUnitType_Effect)
+target_sources(Loud PRIVATE
+  Source/Loud/LoudPlugin.cpp Source/Loud/LoudEngine.h Source/Common/FatboardKit.h
+  ${FATBOARD_COMMON_SOURCES})
+fatboard_configure(Loud)
+target_include_directories(Loud PRIVATE Source/Loud)
 
 
 # ---- Shot (instrument: pulls one clean note out of a sample and plays it on the keys) ----
@@ -617,11 +655,14 @@ if(FATBOARD_BUILD_TESTS)
   target_link_libraries(CurveTest PRIVATE juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)
 
   # plain C++, no JUCE
-  foreach(t Platz Biss Echo Zwilling Glut Ton DeEss Verb Limit Shot Eq Comp)
+  foreach(t Platz Biss Echo Zwilling Glut Ton DeEss Verb Limit Shot Eq Comp Multi Loud)
     add_executable(${t}Test Tests/${t}Test.cpp)
     target_include_directories(${t}Test PRIVATE Source/${t})
     set_target_properties(${t}Test PROPERTIES CXX_STANDARD 17)
   endforeach()
+  add_executable(SpaceTest Tests/SpaceTest.cpp)
+  target_include_directories(SpaceTest PRIVATE Source/Verb)
+  set_target_properties(SpaceTest PROPERTIES CXX_STANDARD 17)
   add_executable(PinselAlignTest Tests/PinselAlignTest.cpp)
   target_include_directories(PinselAlignTest PRIVATE Source/Pinsel)
   set_target_properties(PinselAlignTest PROPERTIES CXX_STANDARD 17)

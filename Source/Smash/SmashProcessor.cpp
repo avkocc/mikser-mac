@@ -34,7 +34,7 @@ bool SmashProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 
 void SmashProcessor::prepareToPlay (double sampleRate, int samplesPerBlock) { engine.prepare (sampleRate, samplesPerBlock, getMainBusNumOutputChannels()); licenseGate.prepare (sampleRate); }
 
-void SmashProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void SmashProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
     auto main = getBusBuffer (buffer, true, 0);
@@ -46,7 +46,7 @@ void SmashProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     licenseGate.process (main, license.isLicensed());
 }
 
-juce::AudioProcessorEditor* SmashProcessor::createEditor() { return new SmashEditor (*this); }
+juce::AudioProcessorEditor* SmashProcessor::createEditor() { return new FatboardZoomEditor (*this, new SmashEditor (*this), JucePlugin_Name); }
 void SmashProcessor::getStateInformation (juce::MemoryBlock& d) { if (auto xml = apvts.copyState().createXml()) copyXmlToBinary (*xml, d); }
 void SmashProcessor::setStateInformation (const void* data, int size) { if (auto xml = getXmlFromBinary (data, size)) if (xml->hasTagName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*xml)); }
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new SmashProcessor(); }

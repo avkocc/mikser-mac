@@ -29,7 +29,7 @@ public:
         os->initProcessing ((size_t) block); setLatencySamples ((int) std::lround (os->getLatencyInSamples()));
         engine.prepare (sr * 4.0, ch); push(); engine.reset();
     }
-    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    void processAudio (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
     {
         juce::ScopedNoDenormals nd;
         if (! os) return;

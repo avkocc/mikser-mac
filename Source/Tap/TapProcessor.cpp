@@ -87,7 +87,7 @@ void TapProcessor::trigger (int pad, float vel, int delay)
     flash[(size_t) pad].store (1.0f);
 }
 
-void TapProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+void TapProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples(), nCh = juce::jmin (2, buffer.getNumChannels());
@@ -194,7 +194,7 @@ juce::File TapProcessor::writeMidi()
     return {};
 }
 
-juce::AudioProcessorEditor* TapProcessor::createEditor() { return new TapEditor (*this); }
+juce::AudioProcessorEditor* TapProcessor::createEditor() { return new FatboardZoomEditor (*this, new TapEditor (*this), JucePlugin_Name); }
 
 void TapProcessor::getStateInformation (juce::MemoryBlock& d)
 {

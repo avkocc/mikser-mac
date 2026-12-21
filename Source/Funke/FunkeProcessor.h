@@ -1,4 +1,5 @@
 #pragma once
+#include "FatboardWidgets.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "FunkeGen.h"
@@ -6,7 +7,7 @@
 /** Funke – ideas as MIDI. Pick a vibe and a key, roll, listen, drag chords / melody / bass into the piano roll.
     Drop a drum loop (WAV at the project tempo, starting on the 1) and the notes can follow the kick or stay out of its way.
     An instrument: it plays the idea with a small built-in sound so you can judge it before you drag it out. */
-class FunkeProcessor : public juce::AudioProcessor, private juce::Timer
+class FunkeProcessor : public juce::AudioProcessor, public FatboardMetered, private juce::Timer
 {
 public:
     enum Layer { Chords = 0, Melody, Bass, All };
@@ -16,7 +17,8 @@ public:
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override { return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo(); }
-    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& m) override { meterTap.pre (b); processMain (b, m); meterTap.post (b); }
+    void processMain (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     using juce::AudioProcessor::processBlock;
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }

@@ -56,7 +56,7 @@ public:
 
     // ---- audio thread -----------------------------------------------------------------------------------------------
     void prepareToPlay (double sr, int) override { sampler.prepare (sr); }
-    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& midi) override
+    void processAudio (juce::AudioBuffer<float>& b, juce::MidiBuffer& midi) override
     {
         juce::ScopedNoDenormals nd; b.clear();
         { const juce::SpinLock::ScopedTryLockType sl (lock); if (sl.isLocked() && sound.get() != playing) { sampler.allOff(); sampler.prepare (getSampleRate()); playing = sound.get(); } }   // a new one-shot: the old one stays alive in "kept"

@@ -36,7 +36,7 @@ bool PlatzProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 
 void PlatzProcessor::prepareToPlay (double sampleRate, int) { engine.prepare (sampleRate, getMainBusNumOutputChannels()); wasActive = true; }
 
-void PlatzProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void PlatzProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
     auto main = getBusBuffer (buffer, true, 0);
@@ -50,7 +50,7 @@ void PlatzProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     engine.process (main.getArrayOfWritePointers(), main.getNumChannels(), scOn ? sc.getArrayOfReadPointers() : nullptr, scOn ? sc.getNumChannels() : 0, main.getNumSamples());
 }
 
-juce::AudioProcessorEditor* PlatzProcessor::createEditor() { return new PlatzEditor (*this); }
+juce::AudioProcessorEditor* PlatzProcessor::createEditor() { return new FatboardZoomEditor (*this, new PlatzEditor (*this), JucePlugin_Name); }
 void PlatzProcessor::getStateInformation (juce::MemoryBlock& d) { if (auto xml = apvts.copyState().createXml()) copyXmlToBinary (*xml, d); }
 void PlatzProcessor::setStateInformation (const void* data, int size) { if (auto xml = getXmlFromBinary (data, size)) if (xml->hasTagName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*xml)); }
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new PlatzProcessor(); }

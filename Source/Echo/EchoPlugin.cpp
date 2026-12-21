@@ -32,7 +32,7 @@ public:
     void prepareToPlay (double sr, int) override { engine.prepare (sr); push(); engine.snap(); }
     void stateLoaded() override { snapNext = true; }
     double getTailLengthSeconds() const override { return 8.0; }
-    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    void processAudio (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
     {
         juce::ScopedNoDenormals nd;
         if (auto* ph = getPlayHead()) if (auto pos = ph->getPosition()) if (auto t = pos->getBpm()) bpm = *t;

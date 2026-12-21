@@ -135,7 +135,7 @@ juce::File SogProcessor::writeWav()
     return {};
 }
 
-void SogProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void SogProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples(), nCh = juce::jmin (2, buffer.getNumChannels());
@@ -267,7 +267,7 @@ void SogProcessor::installPending()
     state.store (State::Ready);
 }
 
-juce::AudioProcessorEditor* SogProcessor::createEditor() { return new SogEditor (*this); }
+juce::AudioProcessorEditor* SogProcessor::createEditor() { return new FatboardZoomEditor (*this, new SogEditor (*this), JucePlugin_Name); }
 
 // The captured word travels with the project (16 bit), together with where it sits in the song, so Auto still works after reopening.
 void SogProcessor::getStateInformation (juce::MemoryBlock& destData)

@@ -37,7 +37,7 @@ bool SamtProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 
 void SamtProcessor::prepareToPlay (double sampleRate, int samplesPerBlock) { engine.prepare (sampleRate, samplesPerBlock, getMainBusNumOutputChannels()); licenseGate.prepare (sampleRate); }
 
-void SamtProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void SamtProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
     if (pActive->load() < 0.5f) return;
@@ -47,7 +47,7 @@ void SamtProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     licenseGate.process (buffer, license.isLicensed());
 }
 
-juce::AudioProcessorEditor* SamtProcessor::createEditor() { return new SamtEditor (*this); }
+juce::AudioProcessorEditor* SamtProcessor::createEditor() { return new FatboardZoomEditor (*this, new SamtEditor (*this), JucePlugin_Name); }
 void SamtProcessor::getStateInformation (juce::MemoryBlock& d) { if (auto xml = apvts.copyState().createXml()) copyXmlToBinary (*xml, d); }
 void SamtProcessor::setStateInformation (const void* data, int size) { if (auto xml = getXmlFromBinary (data, size)) if (xml->hasTagName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*xml)); }
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new SamtProcessor(); }

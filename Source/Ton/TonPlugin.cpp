@@ -40,7 +40,7 @@ public:
         return m == 0 ? 0xFFF : m;
     }
     void prepareToPlay (double sr, int) override { engine.prepare (sr, getMainBusNumOutputChannels()); setLatencySamples (engine.getLatencySamples()); }
-    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    void processAudio (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
     {
         juce::ScopedNoDenormals nd;
         const int sc = (int) value (kScale);

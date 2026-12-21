@@ -9,7 +9,7 @@ $version = (Select-String -Path CMakeLists.txt -Pattern 'project\(\w+ VERSION ([
 if (-not $version) { throw "could not read the version from CMakeLists.txt" }
 
 # 1. collect the built plugins
-$plugins = "Scrub","ScrubPro","Harun","Smash","Sog","Samt","Funke","Dig","Tap","Platz","Biss","Echo","Zwilling","Glut","Ton","DeEss","Verb","Limit","Shot","Pinsel"
+$plugins = "Scrub","ScrubPro","Harun","Smash","Sog","Samt","Funke","Dig","Tap","Platz","Biss","Echo","Zwilling","Glut","Ton","DeEss","Verb","Limit","Shot","Pinsel","Eq","Comp","Multi","Loud"
 $stage = Join-Path (Get-Location) "build\installer-stage"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null

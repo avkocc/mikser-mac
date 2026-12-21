@@ -219,7 +219,7 @@ void DigProcessor::startVoice (int slice, float gain, int delay, int note)
     playingSlice.store (slice);
 }
 
-void DigProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+void DigProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples(), nCh = juce::jmin (2, buffer.getNumChannels());
@@ -283,7 +283,7 @@ void DigProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     if (! any) playingSlice.store (-1);
 }
 
-juce::AudioProcessorEditor* DigProcessor::createEditor() { return new DigEditor (*this); }
+juce::AudioProcessorEditor* DigProcessor::createEditor() { return new FatboardZoomEditor (*this, new DigEditor (*this), JucePlugin_Name); }
 
 void DigProcessor::getStateInformation (juce::MemoryBlock& destData)
 {

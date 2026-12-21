@@ -18,6 +18,8 @@ class LoudEngine
 public:
     static constexpr int historySize = 600;   // short-term values, one per 100 ms = the last 60 seconds
 
+    LoudEngine() { reset(); }
+
     void prepare (double sampleRate, int channels)
     {
         sr = sampleRate; numCh = std::clamp (channels, 1, 2);

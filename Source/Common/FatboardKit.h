@@ -17,7 +17,7 @@ namespace FatboardColours
     const juce::Colour rose  { 0xFFFF8FB1 };   // Zwilling
 }
 
-class FatboardProcessorBase : public juce::AudioProcessor
+class FatboardProcessorBase : public juce::AudioProcessor, public FatboardMetered
 {
 public:
     FatboardProcessorBase (const juce::String& stateId, juce::AudioProcessorValueTreeState::ParameterLayout layout)
@@ -39,6 +39,10 @@ public:
         return (out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo()) && l.getMainInputChannelSet() == out;
     }
     void releaseResources() override {}
+    /** Levels for the header meter are taken here; the plugin itself only implements processAudio(). */
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& m) final { meterTap.pre (b); processAudio (b, m); meterTap.post (b); }
+    using juce::AudioProcessor::processBlock;
+    virtual void processAudio (juce::AudioBuffer<float>&, juce::MidiBuffer&) = 0;
     bool hasEditor() const override { return true; }
     const juce::String getName() const override { return JucePlugin_Name; }
     bool acceptsMidi() const override { return instrument; }
@@ -73,23 +77,6 @@ protected:
     static juce::String db (float v)  { if (std::abs (v) < 0.05f) v = 0.0f; return (v > 0.05f ? "+" : "") + juce::String (v, 1) + " dB"; }
     static juce::String ms (float v)  { return v < 10.0f ? juce::String (v, 2) + " ms" : juce::String (juce::roundToInt (v)) + " ms"; }
     static juce::String hz (float v)  { return v >= 1000.0f ? juce::String (v / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz"; }
-};
-
-/** Window size for Mikser plugins, remembered per plugin (like Logic's "View" menu in the plugin header). */
-struct FatboardZoom
-{
-    static juce::PropertiesFile& settings()
-    {
-        static std::unique_ptr<juce::PropertiesFile> f;
-        if (f == nullptr)
-        {
-            juce::PropertiesFile::Options o; o.applicationName = "MikserUI"; o.filenameSuffix = ".settings"; o.folderName = "Mikser"; o.osxLibrarySubFolder = "Application Support";
-            f = std::make_unique<juce::PropertiesFile> (o);
-        }
-        return *f;
-    }
-    static float get (const juce::String& plugin)            { return (float) juce::jlimit (0.5, 2.0, settings().getDoubleValue ("zoom_" + plugin, 1.0)); }
-    static void set (const juce::String& plugin, float z)    { settings().setValue ("zoom_" + plugin, (double) z); settings().saveIfNeeded(); }
 };
 
 /** Editor frame: header with bypass, two claim lines, a status text, a hint line and the footer. Subclasses add controls and place them.
@@ -131,6 +118,7 @@ protected:
         addAndMakeVisible (header); addAndMakeVisible (footer);
         activeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, FatboardProcessorBase::kActive, header.power);
         header.onZoom = [this] (float z) { setZoom (z); };
+        header.setLevelSource (&p.meterTap);
     }
     void start (int w = 640, int h = 720)
     {
@@ -140,6 +128,7 @@ protected:
         if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) w / (double) h);
         const float z = FatboardZoom::get (JucePlugin_Name);
         setSize (juce::roundToInt (w * z), juce::roundToInt (h * z));
+        if (fatboardHasLevelMeter (surface)) header.setLevelSource (nullptr);   // the editor shows its own in/out bars
         startTimerHz (30);
     }
     /** Run layout() again (after showing or hiding controls). */

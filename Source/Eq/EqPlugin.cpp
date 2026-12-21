@@ -83,7 +83,7 @@ public:
 
     void prepareToPlay (double sr, int) override { engine.prepare (sr, juce::jmax (1, getMainBusNumOutputChannels())); push(); engine.snap(); engine.reset(); }
 
-    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    void processAudio (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
     {
         juce::ScopedNoDenormals nd; push();
         const int ch = juce::jmin (2, b.getNumChannels()), n = b.getNumSamples();

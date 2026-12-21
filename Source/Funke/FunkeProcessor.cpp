@@ -112,7 +112,7 @@ void FunkeProcessor::trigger (int kind, const Funke::Note& n, int delaySamples, 
     v->hold = juce::jmax (64, (int) (n.length * samplesPerBeat));
 }
 
-void FunkeProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+void FunkeProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples(), nCh = juce::jmin (2, buffer.getNumChannels());
@@ -171,7 +171,7 @@ void FunkeProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     }
 }
 
-juce::AudioProcessorEditor* FunkeProcessor::createEditor() { return new FunkeEditor (*this); }
+juce::AudioProcessorEditor* FunkeProcessor::createEditor() { return new FatboardZoomEditor (*this, new FunkeEditor (*this), JucePlugin_Name); }
 
 void FunkeProcessor::getStateInformation (juce::MemoryBlock& d)
 {

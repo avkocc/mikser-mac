@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TARGETS: Scrub_All ScrubPro_All Harun_All Smash_All Sog_All Samt_All Funke_All Dig_All Tap_All Platz_All Biss_All Echo_All Zwilling_All Glut_All Ton_All DeEss_All Verb_All Limit_All Shot_All Pinsel_All
+  TARGETS: Scrub_All ScrubPro_All Harun_All Smash_All Sog_All Samt_All Funke_All Dig_All Tap_All Platz_All Biss_All Echo_All Zwilling_All Glut_All Ton_All DeEss_All Verb_All Limit_All Shot_All Pinsel_All Eq_All Comp_All Multi_All Loud_All
 
 jobs:
   windows:

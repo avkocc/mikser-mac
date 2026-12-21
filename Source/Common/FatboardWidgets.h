@@ -5,6 +5,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "FatboardLookAndFeel.h"
 #include <array>
+#include <atomic>
 #include <cmath>
 
 // ============================================================================
@@ -13,6 +14,65 @@
 
 /** A starting point shipped with a plugin: parameter id -> value in the parameter's own unit. Anything not listed goes to its default. */
 struct FatboardPreset { juce::String name; std::vector<std::pair<juce::String, float>> values; };
+
+/** Input and output level of a plugin for the little meter in the header. The audio thread keeps the loudest peak,
+    the meter takes it (and resets it) about 25 times a second. */
+struct FatboardMeterTap
+{
+    std::atomic<float> in { 0.0f }, out { 0.0f };
+    static void keep (std::atomic<float>& a, float v) { float cur = a.load (std::memory_order_relaxed); while (v > cur && ! a.compare_exchange_weak (cur, v, std::memory_order_relaxed)) {} }
+    void pre (const juce::AudioBuffer<float>& b)  { if (b.getNumSamples() > 0) keep (in,  b.getMagnitude (0, b.getNumSamples())); }
+    void post (const juce::AudioBuffer<float>& b) { if (b.getNumSamples() > 0) keep (out, b.getMagnitude (0, b.getNumSamples())); }
+};
+/** Every Mikser processor has one, so any editor (or the zoom frame around it) can show the levels. */
+struct FatboardMetered { FatboardMeterTap meterTap; virtual ~FatboardMetered() = default; };
+
+/** Two slim bars in the header: what comes in, what goes out. */
+class HeaderMeter : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
+{
+public:
+    HeaderMeter() { setTooltip ("Level in / out. Red = over 0 dB."); }
+    void setSource (FatboardMeterTap* t) { tap = t; setVisible (t != nullptr); if (t != nullptr) startTimerHz (25); else stopTimer(); }
+    void setCompact (bool c) { if (c != compact) { compact = c; repaint(); } }
+    bool isCompact() const { return compact; }
+    void paint (juce::Graphics& g) override
+    {
+        using namespace FatboardColours;
+        const auto acc = FatboardLookAndFeel::accentOf (*this);
+        const float v[2] = { shown[0], shown[1] }; const char* names[2] = { "IN", "OUT" };
+        auto fillOf = [] (float x) { const float db = 20.0f * std::log10 (x + 1.0e-6f); return std::make_pair (db, juce::jlimit (0.0f, 1.0f, (db + 48.0f) / 48.0f)); };
+        if (compact)
+        {   // two upright bars: left in, right out
+            auto r = getLocalBounds().toFloat().reduced (1.0f, 7.0f);
+            for (int k = 0; k < 2; ++k)
+            {
+                auto bar = juce::Rectangle<float> (r.getX() + (float) k * (r.getWidth() * 0.5f + 1.0f), r.getY(), r.getWidth() * 0.5f - 1.0f, r.getHeight());
+                g.setColour (juce::Colours::black.withAlpha (0.12f)); g.fillRoundedRectangle (bar, 2.0f);
+                const auto [db, f] = fillOf (v[k]);
+                if (f > 0.01f) { g.setColour (db > -0.5f ? juce::Colour (0xFFFF4D4D) : FatboardLookAndFeel::inkFor (acc)); g.fillRoundedRectangle (bar.withTop (bar.getBottom() - bar.getHeight() * f), 2.0f); }
+            }
+            return;
+        }
+        auto r = getLocalBounds().toFloat().reduced (0.0f, 9.0f);
+        for (int k = 0; k < 2; ++k)
+        {
+            auto row = r.removeFromTop (r.getHeight() / (float) (2 - k));
+            g.setColour (inkSoft); g.setFont (FatboardLookAndFeel::displayBold (8.0f)); g.drawText (names[k], row.removeFromLeft (24.0f), juce::Justification::centredLeft, false);
+            auto bar = row.withSizeKeepingCentre (row.getWidth(), 5.0f); g.setColour (juce::Colours::black.withAlpha (0.12f)); g.fillRoundedRectangle (bar, 2.5f);
+            const auto [db, f] = fillOf (v[k]);
+            if (f > 0.01f) { g.setColour (db > -0.5f ? juce::Colour (0xFFFF4D4D) : FatboardLookAndFeel::inkFor (acc)); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * f), 2.5f); }
+        }
+    }
+private:
+    FatboardMeterTap* tap = nullptr; float shown[2] { 0, 0 }; bool compact = false;
+    void timerCallback() override
+    {
+        if (tap == nullptr) return;
+        const float a = tap->in.exchange (0.0f), b = tap->out.exchange (0.0f);
+        const float n0 = juce::jmax (a, shown[0] * 0.82f), n1 = juce::jmax (b, shown[1] * 0.82f);
+        if (std::abs (n0 - shown[0]) > 0.001f || std::abs (n1 - shown[1]) > 0.001f) { shown[0] = n0; shown[1] = n1; repaint(); }
+    }
+};
 
 /** A small round button with a drawn symbol (undo, redo, size). */
 class HeaderIconButton : public juce::Button
@@ -58,8 +118,12 @@ public:
         undoButton.setTooltip ("Undo"); undoButton.onClick = [this] { stepHistory (true); }; addChildComponent (undoButton);
         redoButton.setTooltip ("Redo"); redoButton.onClick = [this] { stepHistory (false); }; addChildComponent (redoButton);
         zoomButton.setButtonText ("100 %"); zoomButton.setTooltip ("Window size"); zoomButton.onClick = [this] { showZoomMenu(); }; addChildComponent (zoomButton);
+        addChildComponent (meter);
     }
     ~FatboardHeader() override { detachHistory(); }
+
+    /** Show the in/out meter fed by this tap. */
+    void setLevelSource (FatboardMeterTap* tapToShow) { meter.setSource (tapToShow); resized(); }
 
     /** Set by the editor frame: a size was picked from the menu. */
     std::function<void (float)> onZoom;
@@ -88,6 +152,15 @@ public:
             r.removeFromRight (2); undoButton.setBounds (r.removeFromRight (30).withSizeKeepingCentre (30, 30));
         }
         if (zoomButton.isVisible()) { r.removeFromRight (8); zoomButton.setBounds (r.removeFromRight (62).withSizeKeepingCentre (60, 28)); }
+        if (meter.isVisible())
+        {   // wide bars with IN/OUT where the product name still fits next to them, two slim upright bars otherwise
+            const int nameW = 42 + juce::roundToInt (juce::jmax (juce::GlyphArrangement::getStringWidth (FatboardLookAndFeel::display (22.0f), product.toUpperCase()), 100.0f)) + 10;
+            const int mw = juce::jlimit (60, 110, getWidth() - 640);
+            meter.setCompact (r.getWidth() - 12 - mw < nameW);
+            if (! meter.isCompact()) { r.removeFromRight (12); meter.setBounds (r.removeFromRight (mw)); }
+            else if (r.getWidth() - 26 >= nameW - 20) { r.removeFromRight (10); meter.setBounds (r.removeFromRight (16)); }
+            else meter.setBounds ({});
+        }
     }
     void parentHierarchyChanged() override
     {
@@ -119,7 +192,7 @@ public:
         auto markArea = juce::Rectangle<float> (markSize, markSize).withCentre ({ r.getX() + markSize * 0.5f, r.getCentreY() });
         FatboardLookAndFeel::drawMark (g, markArea, FatboardLookAndFeel::inkOf (*this), 1.0f);
 
-        const int leftMost = zoomButton.isVisible() ? zoomButton.getX() : (apvts != nullptr ? undoButton.getX() : power.getX());
+        const int leftMost = (meter.isVisible() && meter.getWidth() > 0) ? meter.getX() : zoomButton.isVisible() ? zoomButton.getX() : (apvts != nullptr ? undoButton.getX() : power.getX());
         auto text = r.withTrimmedLeft (markSize + 12.0f).withTrimmedRight ((float) (getWidth() - leftMost) + 8.0f);
 
         // brand small on top, product name big underneath
@@ -283,6 +356,7 @@ private:
     juce::TextButton presets, ab, zoomButton;
     HeaderIconButton undoButton { HeaderIconButton::undo }, redoButton { HeaderIconButton::redo };
     std::unique_ptr<GestureWatch> watch;
+    HeaderMeter meter;
     std::vector<Snapshot> undoStack, redoStack; Snapshot before; int gestureDepth = 0; bool applying = false;
     juce::AudioProcessorValueTreeState* apvts = nullptr;
     std::vector<FatboardPreset> factory; juce::StringArray skipIds; juce::Array<juce::File> userFiles;
@@ -586,4 +660,94 @@ public:
     }
 private:
     float in = 0, out = 0, sIn = -1, sOut = -1;
+};
+
+/** Window size for Mikser plugins, remembered per plugin (like Logic's "View" menu in the plugin header). */
+struct FatboardZoom
+{
+    static juce::PropertiesFile& settings()
+    {
+        static std::unique_ptr<juce::PropertiesFile> f;
+        if (f == nullptr)
+        {
+            juce::PropertiesFile::Options o; o.applicationName = "MikserUI"; o.filenameSuffix = ".settings"; o.folderName = "Mikser"; o.osxLibrarySubFolder = "Application Support";
+            f = std::make_unique<juce::PropertiesFile> (o);
+        }
+        return *f;
+    }
+    static float get (const juce::String& plugin)            { return (float) juce::jlimit (0.5, 2.0, settings().getDoubleValue ("zoom_" + plugin, 1.0)); }
+    static void set (const juce::String& plugin, float z)    { settings().setValue ("zoom_" + plugin, (double) z); settings().saveIfNeeded(); }
+};
+
+/** True if the editor already has its own in/out bars or a VU (then the header meter stays off). */
+inline bool fatboardHasLevelMeter (juce::Component& c)
+{
+    for (auto* k : c.getChildren())
+        if (dynamic_cast<LevelBars*> (k) != nullptr || dynamic_cast<VuMeter*> (k) != nullptr || fatboardHasLevelMeter (*k)) return true;
+    return false;
+}
+
+/** Makes any Mikser editor scalable (50-200 %, header menu or the corner) without touching it: the editor is drawn
+    at its designed size inside a holder that is scaled as a whole. Used for the plugins with their own editor frame. */
+class FatboardZoomEditor : public juce::AudioProcessorEditor, private juce::ComponentListener
+{
+public:
+    FatboardZoomEditor (juce::AudioProcessor& p, juce::AudioProcessorEditor* innerEditor, juce::String pluginName)
+        : AudioProcessorEditor (&p), inner (innerEditor), name (std::move (pluginName))
+    {
+        holder.addAndMakeVisible (*inner);
+        addAndMakeVisible (holder);
+        designW = juce::jmax (100, inner->getWidth()); designH = juce::jmax (100, inner->getHeight());
+        inner->addComponentListener (this);
+        header = findHeader (inner.get());
+        if (header != nullptr) header->onZoom = [this] (float z) { setZoom (z); };
+        if (header != nullptr && ! fatboardHasLevelMeter (*inner)) if (auto* m = dynamic_cast<FatboardMetered*> (&p)) header->setLevelSource (&m->meterTap);
+        applyLimits();
+        const float z = FatboardZoom::get (name);
+        setSize (juce::roundToInt (designW * z), juce::roundToInt (designH * z));
+    }
+    ~FatboardZoomEditor() override { inner->removeComponentListener (this); if (header != nullptr) header->onZoom = nullptr; inner.reset(); }
+
+    void resized() override
+    {
+        const float z = (float) getWidth() / (float) designW;
+        holder.setTransform (juce::AffineTransform::scale (z));
+        holder.setBounds (0, 0, designW, designH);
+        inner->setBounds (0, 0, designW, designH);
+        if (header != nullptr) header->setZoomText (juce::String (juce::roundToInt (z * 100.0f)) + " %");
+    }
+    void setZoom (float z)
+    {
+        z = juce::jlimit (0.5f, 2.0f, z); FatboardZoom::set (name, z);
+        setSize (juce::roundToInt (designW * z), juce::roundToInt (designH * z));
+    }
+
+private:
+    juce::Component holder;
+    std::unique_ptr<juce::AudioProcessorEditor> inner;
+    juce::String name; int designW = 600, designH = 600; bool adopting = false;
+    FatboardHeader* header = nullptr;
+
+    void applyLimits()
+    {
+        setResizable (true, true);
+        setResizeLimits (juce::roundToInt (designW * 0.5f), juce::roundToInt (designH * 0.5f), designW * 2, designH * 2);
+        if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) designW / (double) designH);
+    }
+    /** The editor changed its own size (some do when a panel opens): take that as the new design size. */
+    void componentMovedOrResized (juce::Component& c, bool, bool wasResized) override
+    {
+        if (adopting || ! wasResized || &c != inner.get()) return;
+        if (c.getWidth() == designW && c.getHeight() == designH) return;
+        const juce::ScopedValueSetter<bool> guard (adopting, true);
+        const float z = (float) getWidth() / (float) juce::jmax (1, designW);
+        designW = c.getWidth(); designH = c.getHeight(); applyLimits();
+        setSize (juce::roundToInt (designW * z), juce::roundToInt (designH * z)); resized();
+    }
+    static FatboardHeader* findHeader (juce::Component* c)
+    {
+        if (auto* h = dynamic_cast<FatboardHeader*> (c)) return h;
+        for (auto* k : c->getChildren()) if (auto* h = findHeader (k)) return h;
+        return nullptr;
+    }
 };

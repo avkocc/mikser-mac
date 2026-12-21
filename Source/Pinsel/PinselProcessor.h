@@ -56,7 +56,7 @@ public:
     void prepareToPlay (double sampleRate, int) override { sr = sampleRate; engine.prepare (sr); curCol = -1; curMax = 0.0f; wasPlaying = false; }
     double getTailLengthSeconds() const override { return 10.0; }
 
-    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    void processAudio (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
     {
         juce::ScopedNoDenormals nd;
         const int n = b.getNumSamples(), ch = juce::jmin (2, b.getNumChannels()); if (n < 1 || ch < 1) return;

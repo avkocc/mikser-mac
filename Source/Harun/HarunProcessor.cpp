@@ -64,7 +64,7 @@ void HarunProcessor::loadTemplate (int index)
     set (kWidth, t.width); set (kLevel, t.levelDb); set (kSpace, t.space); set (kSpaceType, (float) t.spaceType);
 }
 
-void HarunProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void HarunProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
     for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch) buffer.clear (ch, 0, buffer.getNumSamples());
@@ -83,7 +83,7 @@ void HarunProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     licenseGate.process (buffer, license.isLicensed());
 }
 
-juce::AudioProcessorEditor* HarunProcessor::createEditor() { return new HarunEditor (*this); }
+juce::AudioProcessorEditor* HarunProcessor::createEditor() { return new FatboardZoomEditor (*this, new HarunEditor (*this), JucePlugin_Name); }
 
 void HarunProcessor::getStateInformation (juce::MemoryBlock& destData)
 {

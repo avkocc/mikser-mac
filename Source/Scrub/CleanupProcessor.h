@@ -1,9 +1,10 @@
 #pragma once
+#include "FatboardWidgets.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "CleanupEngine.h"
 #include "VoiceCurve.h"
 
-class CleanupProcessor : public juce::AudioProcessor
+class CleanupProcessor : public juce::AudioProcessor, public FatboardMetered
 {
 public:
     CleanupProcessor();
@@ -12,7 +13,8 @@ public:
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
-    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& m) override { meterTap.pre (b); processMain (b, m); meterTap.post (b); }
+    void processMain (juce::AudioBuffer<float>&, juce::MidiBuffer&);
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }

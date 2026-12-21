@@ -23,7 +23,7 @@ public:
     }
     void prepareToPlay (double sr, int) override { engine.prepare (sr); push(); engine.reset(); }
     double getTailLengthSeconds() const override { return 0.2; }
-    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    void processAudio (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
     {
         juce::ScopedNoDenormals nd;
         if (! isOn (kActive)) { if (wasOn) engine.reset(); wasOn = false; return; }

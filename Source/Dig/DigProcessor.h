@@ -1,4 +1,5 @@
 #pragma once
+#include "FatboardWidgets.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "DigAnalysis.h"
@@ -7,7 +8,7 @@
 /** Dig – private sampling tool (not a product, no licence check).
     Load a song → tempo, key and beat grid are read → pick a loop on the grid → it is fitted to the project
     tempo (Repitch or Stretch) → drag it out as a WAV, or play its chops from the keyboard (C3 upwards, or pads from C1). */
-class DigProcessor : public juce::AudioProcessor, private juce::Timer, private juce::Thread
+class DigProcessor : public juce::AudioProcessor, public FatboardMetered, private juce::Timer, private juce::Thread
 {
 public:
     enum class State { Empty, Loading, Ready, Failed };
@@ -29,7 +30,8 @@ public:
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override { return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo(); }
-    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& m) override { meterTap.pre (b); processMain (b, m); meterTap.post (b); }
+    void processMain (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     using juce::AudioProcessor::processBlock;
 
     juce::AudioProcessorEditor* createEditor() override;

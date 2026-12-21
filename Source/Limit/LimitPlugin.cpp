@@ -17,7 +17,7 @@ public:
         return l;
     }
     void prepareToPlay (double sr, int) override { engine.prepare (sr, juce::jmax (1, getMainBusNumOutputChannels())); setLatencySamples (engine.getLatencySamples()); }
-    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    void processAudio (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
     {
         juce::ScopedNoDenormals nd;
         // bypass = no gain and a ceiling at full scale: the audio keeps running through the same 3 ms, so nothing jumps in time

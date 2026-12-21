@@ -38,7 +38,7 @@ void CleanupProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     curve.prepare (sampleRate, getTotalNumOutputChannels());
 }
 
-void CleanupProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void CleanupProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
     for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
@@ -55,7 +55,7 @@ void CleanupProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     curve.processLowPass (buffer);
 }
 
-juce::AudioProcessorEditor* CleanupProcessor::createEditor() { return new CleanupEditor (*this); }
+juce::AudioProcessorEditor* CleanupProcessor::createEditor() { return new FatboardZoomEditor (*this, new CleanupEditor (*this), JucePlugin_Name); }
 
 void CleanupProcessor::getStateInformation (juce::MemoryBlock& destData)
 {

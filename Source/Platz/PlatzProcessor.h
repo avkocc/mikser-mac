@@ -1,9 +1,10 @@
 #pragma once
+#include "FatboardWidgets.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PlatzEngine.h"
 
 // Platz (PRIVATE tool for now): goes on the beat bus, the vocal on the sidechain.
-class PlatzProcessor : public juce::AudioProcessor
+class PlatzProcessor : public juce::AudioProcessor, public FatboardMetered
 {
 public:
     PlatzProcessor();
@@ -11,7 +12,8 @@ public:
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
-    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& m) override { meterTap.pre (b); processMain (b, m); meterTap.post (b); }
+    void processMain (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
     const juce::String getName() const override { return JucePlugin_Name; }

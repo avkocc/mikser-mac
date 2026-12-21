@@ -42,7 +42,7 @@ public:
         return p;
     }
     void prepareToPlay (double sr, int) override { engine.prepare (sr); engine.setParams (params()); }
-    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    void processAudio (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
     {
         juce::ScopedNoDenormals nd; engine.setParams (params());
         engine.process (b.getArrayOfWritePointers(), juce::jmin (2, b.getNumChannels()), b.getNumSamples());

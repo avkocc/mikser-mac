@@ -12,7 +12,7 @@ cmake --build build --config Release --target Scrub_All ScrubPro_All Harun_All S
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
 $dest = "$env:CommonProgramFiles\VST3"
-$plugins = "Scrub","ScrubPro","Harun","Smash","Sog","Samt","Funke","Dig","Tap","Platz","Biss","Echo","Zwilling","Glut","Ton","DeEss","Verb","Limit","Shot","Pinsel"
+$plugins = "Scrub","ScrubPro","Harun","Smash","Sog","Samt","Funke","Dig","Tap","Platz","Biss","Echo","Zwilling","Glut","Ton","DeEss","Verb","Limit","Shot","Pinsel","Eq","Comp","Multi","Loud"
 try {
   New-Item -ItemType Directory -Force -Path $dest | Out-Null
   # the plugins were renamed (Ton is now "Mikser Tune" and so on): take the old-named copies away so nothing shows up twice

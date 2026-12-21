@@ -394,6 +394,25 @@ target_sources(Limit PRIVATE
 fatboard_configure(Limit)
 target_include_directories(Limit PRIVATE Source/Limit)
 
+# ---- Eq (eight band channel EQ with analyzer, matched filters) ----
+juce_add_plugin(Eq
+  PRODUCT_NAME "Mikser EQ"
+  COMPANY_NAME "Mikser by Avko"
+  BUNDLE_ID "com.fatboard.eq"
+  PLUGIN_MANUFACTURER_CODE Fatb
+  PLUGIN_CODE Fequ
+  FORMATS ${FATBOARD_FORMATS}
+  IS_SYNTH FALSE
+  NEEDS_MIDI_INPUT FALSE
+  COPY_PLUGIN_AFTER_BUILD FALSE
+  VST3_CATEGORIES Fx EQ
+  AU_MAIN_TYPE kAudioUnitType_Effect)
+target_sources(Eq PRIVATE
+  Source/Eq/EqPlugin.cpp Source/Eq/EqEngine.h Source/Common/FatboardKit.h
+  ${FATBOARD_COMMON_SOURCES})
+fatboard_configure(Eq)
+target_include_directories(Eq PRIVATE Source/Eq)
+
 
 # ---- Shot (instrument: pulls one clean note out of a sample and plays it on the keys) ----
 juce_add_plugin(Shot
@@ -579,7 +598,7 @@ if(FATBOARD_BUILD_TESTS)
   target_link_libraries(CurveTest PRIVATE juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)
 
   # plain C++, no JUCE
-  foreach(t Platz Biss Echo Zwilling Glut Ton DeEss Verb Limit Shot)
+  foreach(t Platz Biss Echo Zwilling Glut Ton DeEss Verb Limit Shot Eq)
     add_executable(${t}Test Tests/${t}Test.cpp)
     target_include_directories(${t}Test PRIVATE Source/${t})
     set_target_properties(${t}Test PROPERTIES CXX_STANDARD 17)

@@ -14,7 +14,35 @@
 /** A starting point shipped with a plugin: parameter id -> value in the parameter's own unit. Anything not listed goes to its default. */
 struct FatboardPreset { juce::String name; std::vector<std::pair<juce::String, float>> values; };
 
-/** Mark + wordmark + product name on the left; presets, A/B compare and the bypass toggle on the right. */
+/** A small round button with a drawn symbol (undo, redo, size). */
+class HeaderIconButton : public juce::Button
+{
+public:
+    enum Kind { undo, redo };
+    HeaderIconButton (Kind k) : juce::Button ({}), kind (k) {}
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        using namespace FatboardColours;
+        auto r = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (juce::Colours::black.withAlpha (down ? 0.16f : over ? 0.10f : 0.06f)); g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        g.setColour (juce::Colours::black.withAlpha (0.10f)); g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
+        const auto c = isEnabled() ? ink : ink.withAlpha (0.25f); g.setColour (c);
+        auto a = r.withSizeKeepingCentre (14.0f, 12.0f); const bool flip = kind == redo;
+        juce::Path p; const float x0 = flip ? a.getRight() - 3.0f : a.getX() + 3.0f, x1 = flip ? a.getX() + 2.0f : a.getRight() - 2.0f;
+        p.startNewSubPath (x0, a.getY() + 3.0f);
+        p.lineTo ((x0 + x1) * 0.5f, a.getY() + 3.0f);
+        p.quadraticTo (x1, a.getY() + 3.0f, x1, a.getCentreY() + 1.5f);
+        p.quadraticTo (x1, a.getBottom(), (x0 + x1) * 0.5f, a.getBottom());
+        g.strokePath (p, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        juce::Path head; const float d = flip ? 1.0f : -1.0f;
+        head.addTriangle (x0 + d * 3.5f, a.getY() + 3.0f, x0 - d * 0.5f, a.getY() - 0.5f, x0 - d * 0.5f, a.getY() + 6.5f);
+        g.fillPath (head);
+    }
+private:
+    Kind kind;
+};
+
+/** Mark + wordmark + product name on the left; size, undo/redo, presets, A/B compare and the bypass toggle on the right. */
 class FatboardHeader : public juce::Component
 {
 public:
@@ -27,7 +55,15 @@ public:
         addAndMakeVisible (power);
         presets.setButtonText ("Presets"); presets.setTooltip ("Starting points, your own presets, save"); presets.onClick = [this] { showMenu(); }; addChildComponent (presets);
         ab.setButtonText ("A"); ab.setTooltip ("Compare two settings: click to switch between A and B. What you change is kept in the one that is showing."); ab.onClick = [this] { flipAB(); }; addChildComponent (ab);
+        undoButton.setTooltip ("Undo"); undoButton.onClick = [this] { stepHistory (true); }; addChildComponent (undoButton);
+        redoButton.setTooltip ("Redo"); redoButton.onClick = [this] { stepHistory (false); }; addChildComponent (redoButton);
+        zoomButton.setButtonText ("100 %"); zoomButton.setTooltip ("Window size"); zoomButton.onClick = [this] { showZoomMenu(); }; addChildComponent (zoomButton);
     }
+    ~FatboardHeader() override { detachHistory(); }
+
+    /** Set by the editor frame: a size was picked from the menu. */
+    std::function<void (float)> onZoom;
+    void setZoomText (const juce::String& t) { zoomButton.setButtonText (t); zoomButton.setVisible (onZoom != nullptr); resized(); }
 
     juce::TextButton power;
 
@@ -35,7 +71,8 @@ public:
     void attachPresets (juce::AudioProcessorValueTreeState& state, const juce::String& folderName, std::vector<FatboardPreset> factoryPresets, juce::StringArray skip = {})
     {
         apvts = &state; folder = folderName; factory = std::move (factoryPresets); skipIds = std::move (skip); skipIds.addIfNotAlreadyThere ("active");
-        presets.setVisible (true); ab.setVisible (true); resized();
+        presets.setVisible (true); ab.setVisible (true); undoButton.setVisible (true); redoButton.setVisible (true);
+        attachHistory(); resized();
     }
 
     void resized() override
@@ -45,8 +82,12 @@ public:
         if (apvts != nullptr)
         {
             r.removeFromRight (6); ab.setBounds (r.removeFromRight (42).withSizeKeepingCentre (40, 32));
-            r.removeFromRight (6); presets.setBounds (r.removeFromRight (juce::jlimit (110, 190, getWidth() - 400)).withSizeKeepingCentre (juce::jlimit (110, 190, getWidth() - 400), 32));
+            const int pw = juce::jlimit (100, 180, getWidth() - 470);
+            r.removeFromRight (6); presets.setBounds (r.removeFromRight (pw).withSizeKeepingCentre (pw, 32));
+            r.removeFromRight (8); redoButton.setBounds (r.removeFromRight (30).withSizeKeepingCentre (30, 30));
+            r.removeFromRight (2); undoButton.setBounds (r.removeFromRight (30).withSizeKeepingCentre (30, 30));
         }
+        if (zoomButton.isVisible()) { r.removeFromRight (8); zoomButton.setBounds (r.removeFromRight (62).withSizeKeepingCentre (60, 28)); }
     }
     void parentHierarchyChanged() override
     {
@@ -78,7 +119,8 @@ public:
         auto markArea = juce::Rectangle<float> (markSize, markSize).withCentre ({ r.getX() + markSize * 0.5f, r.getCentreY() });
         FatboardLookAndFeel::drawMark (g, markArea, FatboardLookAndFeel::inkOf (*this), 1.0f);
 
-        auto text = r.withTrimmedLeft (markSize + 12.0f).withTrimmedRight (apvts != nullptr ? (float) (getWidth() - presets.getX()) + 8.0f : 72.0f);
+        const int leftMost = zoomButton.isVisible() ? zoomButton.getX() : (apvts != nullptr ? undoButton.getX() : power.getX());
+        auto text = r.withTrimmedLeft (markSize + 12.0f).withTrimmedRight ((float) (getWidth() - leftMost) + 8.0f);
 
         // brand small on top, product name big underneath
         g.setColour (inkSoft);
@@ -101,6 +143,7 @@ public:
     void apply (const Snapshot& m)
     {
         if (apvts == nullptr) return;
+        const juce::ScopedValueSetter<bool> quiet (applying, true);
         for (auto* p : apvts->processor.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
             {
@@ -113,7 +156,7 @@ public:
     {
         if (apvts == nullptr || index < 0 || index >= (int) factory.size()) return;
         Snapshot m; for (const auto& [id, value] : factory[(size_t) index].values) if (auto* r = apvts->getParameter (id)) m[id] = r->convertTo0to1 (value);
-        apply (m); presets.setButtonText (factory[(size_t) index].name);
+        pushUndoPoint(); apply (m); presets.setButtonText (factory[(size_t) index].name);
     }
     juce::File userFolder() const { return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Mikser").getChildFile ("Presets").getChildFile (folder); }
     bool saveUser (const juce::String& name)
@@ -129,7 +172,7 @@ public:
     {
         auto xml = juce::parseXML (f); if (xml == nullptr || ! (xml->hasTagName ("MikserPreset") || xml->hasTagName ("FatboardPreset"))) return false;
         Snapshot m; for (auto* e : xml->getChildWithTagNameIterator ("P")) m[e->getStringAttribute ("id")] = juce::jlimit (0.0f, 1.0f, (float) e->getDoubleAttribute ("v"));
-        apply (m); presets.setButtonText (f.getFileNameWithoutExtension()); return true;
+        pushUndoPoint(); apply (m); presets.setButtonText (f.getFileNameWithoutExtension()); return true;
     }
 
 private:
@@ -141,11 +184,14 @@ private:
         userFiles = userFolder().findChildFiles (juce::File::findFiles, false, "*.fbpreset"); userFiles.sort();
         if (! userFiles.isEmpty()) { m.addSeparator(); m.addSectionHeader ("Yours"); for (int i = 0; i < juce::jmin (200, userFiles.size()); ++i) m.addItem (1000 + i, userFiles[i].getFileNameWithoutExtension()); }
         m.addSeparator(); m.addItem (2, "Save as..."); m.addItem (3, "Show preset folder", userFolder().isDirectory());
+        m.addSeparator(); m.addItem (4, "Copy settings"); m.addItem (5, "Paste settings", canPaste());
         juce::Component::SafePointer<FatboardHeader> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presets), [safe] (int r)
         {
             if (safe == nullptr || r == 0) return;
-            if (r == 1) { safe->apply ({}); safe->presets.setButtonText ("Default"); }
+            if (r == 1) { safe->pushUndoPoint(); safe->apply ({}); safe->presets.setButtonText ("Default"); }
+            else if (r == 4) safe->copySettings();
+            else if (r == 5) safe->pasteSettings();
             else if (r == 2) safe->askName();
             else if (r == 3) safe->userFolder().revealToUser();
             else if (r >= 1000) { if (r - 1000 < safe->userFiles.size()) safe->loadUser (safe->userFiles[r - 1000]); }
@@ -164,11 +210,80 @@ private:
     {
         slot[current] = capture(); current ^= 1;
         if (slot[current].empty()) slot[current] = slot[current ^ 1];                // first visit: B starts as a copy of A
-        apply (slot[current]); ab.setButtonText (current == 0 ? "A" : "B"); ab.setToggleState (current == 1, juce::dontSendNotification);
+        pushUndoPoint(); apply (slot[current]); ab.setButtonText (current == 0 ? "A" : "B"); ab.setToggleState (current == 1, juce::dontSendNotification);
+    }
+
+    // ---- undo / redo: one step per knob move, preset, A/B switch or paste --------
+    struct GestureWatch : juce::AudioProcessorParameter::Listener
+    {
+        FatboardHeader& h; explicit GestureWatch (FatboardHeader& o) : h (o) {}
+        void parameterValueChanged (int, float) override {}
+        void parameterGestureChanged (int, bool starting) override
+        {
+            if (! juce::MessageManager::existsAndIsCurrentThread() || h.applying) return;
+            if (starting) { if (h.gestureDepth++ == 0) h.before = h.capture(); }
+            else if (h.gestureDepth > 0 && --h.gestureDepth == 0)
+            {
+                if (h.capture() != h.before) { h.undoStack.push_back (h.before); if (h.undoStack.size() > 100) h.undoStack.erase (h.undoStack.begin()); h.redoStack.clear(); h.updateHistoryButtons(); }
+            }
+        }
+    };
+    void attachHistory()
+    {
+        detachHistory(); if (apvts == nullptr) return;
+        watch = std::make_unique<GestureWatch> (*this);
+        for (auto* p : apvts->processor.getParameters()) p->addListener (watch.get());
+        updateHistoryButtons();
+    }
+    void detachHistory()
+    {
+        if (watch != nullptr && apvts != nullptr) for (auto* p : apvts->processor.getParameters()) p->removeListener (watch.get());
+        watch.reset();
+    }
+    void pushUndoPoint() { undoStack.push_back (capture()); if (undoStack.size() > 100) undoStack.erase (undoStack.begin()); redoStack.clear(); updateHistoryButtons(); }
+    void stepHistory (bool back)
+    {
+        auto& from = back ? undoStack : redoStack; auto& to = back ? redoStack : undoStack;
+        if (from.empty()) return;
+        to.push_back (capture()); const auto target = from.back(); from.pop_back(); apply (target); updateHistoryButtons();
+    }
+    void updateHistoryButtons() { undoButton.setEnabled (! undoStack.empty()); redoButton.setEnabled (! redoStack.empty()); }
+
+    // ---- copy / paste settings between instances (through the clipboard) --------
+    void copySettings()
+    {
+        juce::XmlElement xml ("MikserSettings"); xml.setAttribute ("plugin", folder);
+        for (const auto& [id, v] : capture()) { auto* e = xml.createNewChildElement ("P"); e->setAttribute ("id", id); e->setAttribute ("v", (double) v); }
+        juce::SystemClipboard::copyTextToClipboard (xml.toString());
+    }
+    std::unique_ptr<juce::XmlElement> clipboardSettings() const
+    {
+        auto xml = juce::parseXML (juce::SystemClipboard::getTextFromClipboard());
+        if (xml == nullptr || ! xml->hasTagName ("MikserSettings") || xml->getStringAttribute ("plugin") != folder) return nullptr;
+        return xml;
+    }
+    bool canPaste() const { return clipboardSettings() != nullptr; }
+    void pasteSettings()
+    {
+        auto xml = clipboardSettings(); if (xml == nullptr) return;
+        Snapshot m; for (auto* e : xml->getChildWithTagNameIterator ("P")) m[e->getStringAttribute ("id")] = juce::jlimit (0.0f, 1.0f, (float) e->getDoubleAttribute ("v"));
+        pushUndoPoint(); apply (m);
+    }
+
+    void showZoomMenu()
+    {
+        juce::PopupMenu m; m.setLookAndFeel (&getLookAndFeel());
+        const int sizes[] = { 50, 75, 100, 125, 150, 175, 200 };
+        for (int z : sizes) m.addItem (z, juce::String (z) + " %", true, zoomButton.getButtonText() == juce::String (z) + " %");
+        juce::Component::SafePointer<FatboardHeader> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&zoomButton), [safe] (int r) { if (safe != nullptr && r > 0 && safe->onZoom) safe->onZoom ((float) r / 100.0f); });
     }
 
     juce::String product, folder;
-    juce::TextButton presets, ab;
+    juce::TextButton presets, ab, zoomButton;
+    HeaderIconButton undoButton { HeaderIconButton::undo }, redoButton { HeaderIconButton::redo };
+    std::unique_ptr<GestureWatch> watch;
+    std::vector<Snapshot> undoStack, redoStack; Snapshot before; int gestureDepth = 0; bool applying = false;
     juce::AudioProcessorValueTreeState* apvts = nullptr;
     std::vector<FatboardPreset> factory; juce::StringArray skipIds; juce::Array<juce::File> userFiles;
     Snapshot slot[2]; int current = 0;

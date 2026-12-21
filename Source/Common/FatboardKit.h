@@ -75,31 +75,49 @@ protected:
     static juce::String hz (float v)  { return v >= 1000.0f ? juce::String (v / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz"; }
 };
 
-/** Editor frame: header with bypass, two claim lines, a status text, a hint line and the footer. Subclasses add controls and place them. */
+/** Window size for Mikser plugins, remembered per plugin (like Logic's "View" menu in the plugin header). */
+struct FatboardZoom
+{
+    static juce::PropertiesFile& settings()
+    {
+        static std::unique_ptr<juce::PropertiesFile> f;
+        if (f == nullptr)
+        {
+            juce::PropertiesFile::Options o; o.applicationName = "MikserUI"; o.filenameSuffix = ".settings"; o.folderName = "Mikser"; o.osxLibrarySubFolder = "Application Support";
+            f = std::make_unique<juce::PropertiesFile> (o);
+        }
+        return *f;
+    }
+    static float get (const juce::String& plugin)            { return (float) juce::jlimit (0.5, 2.0, settings().getDoubleValue ("zoom_" + plugin, 1.0)); }
+    static void set (const juce::String& plugin, float z)    { settings().setValue ("zoom_" + plugin, (double) z); settings().saveIfNeeded(); }
+};
+
+/** Editor frame: header with bypass, two claim lines, a status text, a hint line and the footer. Subclasses add controls and place them.
+    Everything is drawn on an inner surface at the designed size and scaled as a whole, so the window can be made bigger or
+    smaller (menu in the header or the corner) and stays sharp. */
 class FatboardEditorBase : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
     ~FatboardEditorBase() override { setLookAndFeel (nullptr); }
 
-    void paint (juce::Graphics& g) final
-    {
-        using namespace FatboardColours;
-        FatboardLookAndFeel::paintBoard (g, getLocalBounds());
-        auto r = getLocalBounds().reduced (28); r.removeFromTop (56); r.removeFromBottom (28);
-        auto claim = r.removeFromTop (74); auto left = claim.removeFromLeft (claim.getWidth() * 56 / 100);
-        g.setColour (ink); g.setFont (FatboardLookAndFeel::display (30.0f)); g.drawText (claim1, left.removeFromTop (37), juce::Justification::centredLeft, false);
-        g.setColour (lnf.accentInk); g.drawText (claim2, left, juce::Justification::centredLeft, false);
-        g.setColour (statusLoud ? lnf.accentInk : inkSoft); g.setFont (FatboardLookAndFeel::body (12.5f));
-        g.drawFittedText (status, claim.reduced (0, 8), juce::Justification::centredRight, 3);
-        g.setColour (inkSoft); g.drawText (hint, r.removeFromBottom (24), juce::Justification::centred, false);
-        paintContent (g, r);
-    }
+    void paint (juce::Graphics& g) final { g.fillAll (FatboardColours::walnut); }
     void resized() final
     {
-        auto r = getLocalBounds().reduced (28);
-        header.setBounds (r.removeFromTop (56)); footer.setBounds (r.removeFromBottom (28));
-        r.removeFromTop (74); r.removeFromBottom (24);
-        layout (r);
+        if (designW <= 0) return;
+        zoom = (float) getWidth() / (float) designW;
+        surface.setTransform (juce::AffineTransform::scale (zoom));
+        surface.setBounds (0, 0, designW, designH);
+        header.setZoomText (juce::String (juce::roundToInt (zoom * 100.0f)) + " %");
+    }
+    void childrenChanged() override
+    {
+        // whatever a subclass adds to the editor goes onto the scaled surface (the resize corner stays on the window)
+        if (moving) return;
+        const juce::ScopedValueSetter<bool> guard (moving, true);
+        juce::Array<juce::Component*> move;
+        for (auto* c : getChildren()) if (c != &surface && dynamic_cast<juce::ResizableCornerComponent*> (c) == nullptr) move.add (c);
+        for (auto* c : move) { const bool vis = c->isVisible(); removeChildComponent (c); surface.addChildComponent (c); c->setVisible (vis); }
+        header.toFront (false); footer.toFront (false);
     }
 
 protected:
@@ -107,10 +125,30 @@ protected:
         : AudioProcessorEditor (&p), base (p), lnf (accent), header (product), claim1 (line1), claim2 (line2), hint (hintText)
     {
         setLookAndFeel (&lnf);
+        surface.painter = [this] (juce::Graphics& g) { paintSurface (g); };
+        surface.onResize = [this] { layoutSurface(); };
+        { const juce::ScopedValueSetter<bool> guard (moving, true); addAndMakeVisible (surface); }
         addAndMakeVisible (header); addAndMakeVisible (footer);
         activeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, FatboardProcessorBase::kActive, header.power);
+        header.onZoom = [this] (float z) { setZoom (z); };
     }
-    void start (int w = 640, int h = 720) { setSize (w, h); startTimerHz (30); }
+    void start (int w = 640, int h = 720)
+    {
+        designW = w; designH = h;
+        setResizable (true, true);
+        setResizeLimits (juce::roundToInt (w * 0.5f), juce::roundToInt (h * 0.5f), w * 2, h * 2);
+        if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) w / (double) h);
+        const float z = FatboardZoom::get (JucePlugin_Name);
+        setSize (juce::roundToInt (w * z), juce::roundToInt (h * z));
+        startTimerHz (30);
+    }
+    /** Run layout() again (after showing or hiding controls). */
+    void relayout() { layoutSurface(); }
+    void setZoom (float z)
+    {
+        z = juce::jlimit (0.5f, 2.0f, z); FatboardZoom::set (JucePlugin_Name, z);
+        setSize (juce::roundToInt (designW * z), juce::roundToInt (designH * z));
+    }
     /** Presets and A/B in the header. skip: parameters a preset never touches (a song's key, for instance). */
     void setPresets (std::vector<FatboardPreset> factory, juce::StringArray skip = {}) { header.attachPresets (base.apvts, JucePlugin_Name, std::move (factory), std::move (skip)); }
 
@@ -147,6 +185,35 @@ protected:
 private:
     struct Knob { std::unique_ptr<BigKnob> knob; std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att; juce::String name; juce::RangedAudioParameter* param; };
     void timerCallback() override { for (auto* k : knobs) k->knob->setLabel (k->name + "  " + k->param->getCurrentValueAsText()); tick(); }
+
+    struct Surface : juce::Component
+    {
+        std::function<void (juce::Graphics&)> painter; std::function<void()> onResize;
+        void paint (juce::Graphics& g) override { if (painter) painter (g); }
+        void resized() override { if (onResize) onResize(); }
+    } surface;
+    int designW = 0, designH = 0; float zoom = 1.0f; bool moving = false;
+
+    void paintSurface (juce::Graphics& g)
+    {
+        using namespace FatboardColours;
+        FatboardLookAndFeel::paintBoard (g, surface.getLocalBounds());
+        auto r = surface.getLocalBounds().reduced (28); r.removeFromTop (56); r.removeFromBottom (28);
+        auto claim = r.removeFromTop (74); auto left = claim.removeFromLeft (claim.getWidth() * 56 / 100);
+        g.setColour (ink); g.setFont (FatboardLookAndFeel::display (30.0f)); g.drawText (claim1, left.removeFromTop (37), juce::Justification::centredLeft, false);
+        g.setColour (lnf.accentInk); g.drawText (claim2, left, juce::Justification::centredLeft, false);
+        g.setColour (statusLoud ? lnf.accentInk : inkSoft); g.setFont (FatboardLookAndFeel::body (12.5f));
+        g.drawFittedText (status, claim.reduced (0, 8), juce::Justification::centredRight, 3);
+        g.setColour (inkSoft); g.drawText (hint, r.removeFromBottom (24), juce::Justification::centred, false);
+        paintContent (g, r);
+    }
+    void layoutSurface()
+    {
+        auto r = surface.getLocalBounds().reduced (28);
+        header.setBounds (r.removeFromTop (56)); footer.setBounds (r.removeFromBottom (28));
+        r.removeFromTop (74); r.removeFromBottom (24);
+        layout (r);
+    }
 
     FatboardHeader header; FatboardFooter footer { JucePlugin_VersionString };
     juce::String claim1, claim2, hint, status; bool statusLoud = false;

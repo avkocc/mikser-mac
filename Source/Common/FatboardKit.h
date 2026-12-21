@@ -70,7 +70,7 @@ protected:
     static void addChoice (Layout& l, const char* id, const char* name, juce::StringArray items, int def) { l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id, 1 }, name, std::move (items), def)); }
     static void addBool (Layout& l, const char* id, const char* name, bool def) { l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id, 1 }, name, def)); }
     static juce::String pct (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + " %"; }
-    static juce::String db (float v)  { return (v > 0.05f ? "+" : "") + juce::String (v, 1) + " dB"; }
+    static juce::String db (float v)  { if (std::abs (v) < 0.05f) v = 0.0f; return (v > 0.05f ? "+" : "") + juce::String (v, 1) + " dB"; }
     static juce::String ms (float v)  { return v < 10.0f ? juce::String (v, 2) + " ms" : juce::String (juce::roundToInt (v)) + " ms"; }
     static juce::String hz (float v)  { return v >= 1000.0f ? juce::String (v / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz"; }
 };

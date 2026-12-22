@@ -10,6 +10,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#ifndef M_PI   // MSVC only has it with _USE_MATH_DEFINES
+ #define M_PI 3.14159265358979323846
+#endif
 
 class CompEngine
 {

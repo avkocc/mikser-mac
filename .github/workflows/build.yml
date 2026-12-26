@@ -16,7 +16,7 @@ on:
         type: boolean
         default: true
       only:
-        description: "Quick test: build only this plugin, e.g. Pinsel (about 10 minutes, not for release). Empty = all"
+        description: "Quick test: build only these plugins, e.g. Pinsel or Harmony Rummelo (about 10 minutes, not for release). Empty = all"
         type: string
         default: ""
       runner:
@@ -32,7 +32,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TARGETS: Scrub_All ScrubPro_All Harun_All Smash_All Sog_All Samt_All Funke_All Dig_All Tap_All Platz_All Biss_All Echo_All Zwilling_All Glut_All Ton_All DeEss_All Verb_All Limit_All Shot_All Pinsel_All Eq_All Comp_All Multi_All Loud_All Harmony_All
+  TARGETS: Scrub_All ScrubPro_All Harun_All Smash_All Sog_All Samt_All Funke_All Dig_All Tap_All Platz_All Biss_All Echo_All Zwilling_All Glut_All Ton_All DeEss_All Verb_All Limit_All Shot_All Pinsel_All Eq_All Comp_All Multi_All Loud_All Harmony_All Rummelo_All
 
 jobs:
   windows:
@@ -55,7 +55,7 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
         run: |
-          if [ -n "$ONLY" ]; then TARGETS="${ONLY}_All"; fi
+          if [ -n "$ONLY" ]; then TARGETS=""; for t in $ONLY; do TARGETS="$TARGETS ${t}_All"; done; fi
           cmake --build build --config Release --parallel --target $TARGETS
       - name: NSIS
         shell: pwsh
@@ -91,7 +91,7 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
         run: |
-          if [ -n "$ONLY" ]; then TARGETS="${ONLY}_All"; fi
+          if [ -n "$ONLY" ]; then TARGETS=""; for t in $ONLY; do TARGETS="$TARGETS ${t}_All"; done; fi
           cmake --build build --config Release --parallel "$(sysctl -n hw.ncpu)" --target $TARGETS
       - name: Package
         run: |

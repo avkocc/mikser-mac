@@ -605,6 +605,25 @@ target_sources(Harmony PRIVATE
 fatboard_configure(Harmony)
 target_include_directories(Harmony PRIVATE Source/Harmony)
 
+# ---- Rummelo (drums in, music out: hears a drum loop and writes chords, 808 and a melody for it, as MIDI) ----
+juce_add_plugin(Rummelo
+  PRODUCT_NAME "Mikser Rummelo"
+  COMPANY_NAME "Mikser by Avko"
+  BUNDLE_ID "com.fatboard.rummelo"
+  PLUGIN_MANUFACTURER_CODE Fatb
+  PLUGIN_CODE Frum
+  FORMATS ${FATBOARD_FORMATS}
+  IS_SYNTH FALSE
+  NEEDS_MIDI_INPUT FALSE
+  COPY_PLUGIN_AFTER_BUILD FALSE
+  VST3_CATEGORIES Fx Tools
+  AU_MAIN_TYPE kAudioUnitType_Effect)
+target_sources(Rummelo PRIVATE
+  Source/Rummelo/RummeloPlugin.cpp Source/Rummelo/RummeloBrain.h Source/Harmony/HarmonyBrain.h Source/Common/FatboardKit.h
+  ${FATBOARD_COMMON_SOURCES})
+fatboard_configure(Rummelo)
+target_include_directories(Rummelo PRIVATE Source/Rummelo Source/Harmony)
+
 # ---- Offline engine test (optional) -----------------------------------------
 option(FATBOARD_BUILD_TESTS "Build the offline engine test" OFF)
 if(FATBOARD_BUILD_TESTS)
@@ -690,6 +709,14 @@ if(FATBOARD_BUILD_TESTS)
   fatboard_configure(HarmonyHostTest)
   target_include_directories(HarmonyHostTest PRIVATE Source/Harmony)
   target_compile_definitions(HarmonyHostTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
+  juce_add_console_app(RummeloHostTest PRODUCT_NAME "RummeloHostTest")
+  target_sources(RummeloHostTest PRIVATE Tests/RummeloHostTest.cpp ${FATBOARD_COMMON_SOURCES})
+  fatboard_configure(RummeloHostTest)
+  target_include_directories(RummeloHostTest PRIVATE Source/Rummelo Source/Harmony)
+  target_compile_definitions(RummeloHostTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
+  add_executable(RummeloTest Tests/RummeloTest.cpp)
+  target_include_directories(RummeloTest PRIVATE Source/Rummelo Source/Harmony)
+  set_target_properties(RummeloTest PROPERTIES CXX_STANDARD 17)
   add_executable(HarmonyTest Tests/HarmonyTest.cpp)
   target_include_directories(HarmonyTest PRIVATE Source/Harmony)
   set_target_properties(HarmonyTest PROPERTIES CXX_STANDARD 17)

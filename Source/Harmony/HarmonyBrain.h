@@ -359,16 +359,24 @@ inline Result think (const std::vector<Sung>& nb, int bars, int style, int scale
         if (! R.melody.empty() && R.melody.back().pitch == m && std::abs (R.melody.back().start + R.melody.back().length - a) < 1.0e-6) R.melody.back().length += b - a;
         else R.melody.push_back ({ a, b - a, m, 0.75f });
     }
-    // harmony voices around that line: one below (third / sixth), one above (third), each on a chord note where it can
-    for (const auto& n : R.melody)
+    // harmony voices around that line: one below (third / sixth), one above (third), each on a chord note where it can.
+    // Only the notes that are really held get company - short syllables and slips in between would make the voices restless.
+    // A voice holds on through those until the next held note (not across a real pause)
+    std::vector<const Note*> held; for (const auto& n : R.melody) if (n.length >= 0.5) held.push_back (&n);
+    for (size_t i = 0; i < held.size(); ++i)
     {
-        if (n.length < 0.25) continue;
-        const auto& ch = chordAt (n.start);
+        const auto& n = *held[i]; const auto& ch = chordAt (n.start); double len = n.length;
+        if (i + 1 < held.size() && held[i + 1]->start - (n.start + n.length) <= 0.75) len = held[i + 1]->start - n.start;
         auto isTone = [&] (int p) { p = mod12 (p); return p == ch.tones[0] || p == ch.tones[1] || p == ch.tones[2]; };
         auto choose = [&] (std::initializer_list<int> offs) { int best = 0, bestRank = 99, k = 0; for (int o : offs) { const int p = n.pitch + o; if (inMinor (c, p)) { const int rank = (isTone (p) ? 0 : 10) + k; if (rank < bestRank) { bestRank = rank; best = p; } } ++k; } return bestRank < 99 ? best : -1; };
         const int low = choose ({ -3, -4, -8, -9, -5 }), high = choose ({ 3, 4, 8, 9, 5 });
-        if (low >= 0)  R.harmony.push_back ({ n.start, n.length, low, 0.62f });
-        if (high >= 0) R.harmony.push_back ({ n.start, n.length, high, 0.5f });
+        for (int voice = 0; voice < 2; ++voice)
+        {
+            const int p = voice == 0 ? low : high; if (p < 0) continue;
+            Note* last = nullptr; for (auto it = R.harmony.rbegin(); it != R.harmony.rend(); ++it) if ((it->pitch < n.pitch) == (voice == 0) && std::abs (it->start + it->length - n.start) < 1.0e-6) { last = &*it; break; }
+            if (last != nullptr && last->pitch == p) last->length += len;          // the same note again: hold it instead of hitting it twice
+            else R.harmony.push_back ({ n.start, len, p, voice == 0 ? 0.62f : 0.5f });
+        }
     }
     R.valid = true; return R;
 }

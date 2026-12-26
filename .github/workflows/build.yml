@@ -19,6 +19,10 @@ on:
         description: "Quick test: build only this plugin, e.g. Pinsel (about 10 minutes, not for release). Empty = all"
         type: string
         default: ""
+      runner:
+        description: "Mac runner. macos-15-intel when GitHub has no free Apple-Silicon machine (builds the same universal plugins)"
+        type: string
+        default: "macos-latest"
   push:
     branches: [ main ]
     tags: [ 'v*' ]
@@ -70,7 +74,7 @@ jobs:
 
   mac:
     if: ${{ github.event_name == 'push' || inputs.mac }}
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4

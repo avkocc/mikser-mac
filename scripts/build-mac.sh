@@ -16,7 +16,7 @@ VST="$HOME/Library/Audio/Plug-Ins/VST3"; AU="$HOME/Library/Audio/Plug-Ins/Compon
 mkdir -p "$VST" "$AU"
 # the plugins were renamed (Ton is now "Mikser Tune" and so on): take the old-named copies away so nothing shows up twice
 for o in "Scrub" "Scrub Pro" "Harun" "Smash" "Sog" "Samt" "Funke" "Dig" "Tap" "Platz" "Biss" "Echo" "Zwilling" "Glut" "Ton" "FB Clean" "FB Clean Pro" "FB Stack" "FB Drum Bus" "FB Swell" "FB Smooth Comp" "FB Ideas" "FB Sampler" "FB Finger Drums" "FB Duck" "FB Fast Comp" "FB Delay" "FB Double" "FB Drive" "FB Tune" "FB De-Ess" "FB Reverb" "FB Limit" "FB One-Shot"; do rm -rf "$VST/$o.vst3" "$AU/$o.component"; done
-for t in Scrub ScrubPro Harun Smash Sog Samt Funke Dig Tap Platz Biss Echo Zwilling Glut Ton DeEss Verb Limit Shot Pinsel Eq Comp Multi Loud; do
+for t in Scrub ScrubPro Harun Smash Sog Samt Funke Dig Tap Platz Biss Echo Zwilling Glut Ton DeEss Verb Limit Shot Pinsel Eq Comp Multi Loud Harmony; do
   for kind in VST3 AU; do
     dir="build/${t}_artefacts/Release/$kind"; [ -d "$dir" ] || continue
     dest="$VST"; [ "$kind" = AU ] && dest="$AU"

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Fatboard VERSION 0.18.0 LANGUAGES C CXX)
+project(Fatboard VERSION 0.19.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -586,6 +586,25 @@ target_sources(Pinsel PRIVATE
 fatboard_configure(Pinsel)
 target_include_directories(Pinsel PRIVATE Source/Pinsel Source/Echo Source/Verb)
 
+# ---- Harmony (sing an idea into the mic: chords, 808 and harmony voices that fit, as MIDI) ----
+juce_add_plugin(Harmony
+  PRODUCT_NAME "Mikser Harmony"
+  COMPANY_NAME "Mikser by Avko"
+  BUNDLE_ID "com.fatboard.harmony"
+  PLUGIN_MANUFACTURER_CODE Fatb
+  PLUGIN_CODE Fhmy
+  FORMATS ${FATBOARD_FORMATS}
+  IS_SYNTH FALSE
+  NEEDS_MIDI_INPUT FALSE
+  COPY_PLUGIN_AFTER_BUILD FALSE
+  VST3_CATEGORIES Fx Tools
+  AU_MAIN_TYPE kAudioUnitType_Effect)
+target_sources(Harmony PRIVATE
+  Source/Harmony/HarmonyPlugin.cpp Source/Harmony/HarmonyBrain.h Source/Common/FatboardKit.h
+  ${FATBOARD_COMMON_SOURCES})
+fatboard_configure(Harmony)
+target_include_directories(Harmony PRIVATE Source/Harmony)
+
 # ---- Offline engine test (optional) -----------------------------------------
 option(FATBOARD_BUILD_TESTS "Build the offline engine test" OFF)
 if(FATBOARD_BUILD_TESTS)
@@ -666,6 +685,14 @@ if(FATBOARD_BUILD_TESTS)
   add_executable(PinselAlignTest Tests/PinselAlignTest.cpp)
   target_include_directories(PinselAlignTest PRIVATE Source/Pinsel)
   set_target_properties(PinselAlignTest PROPERTIES CXX_STANDARD 17)
+  juce_add_console_app(HarmonyHostTest PRODUCT_NAME "HarmonyHostTest")
+  target_sources(HarmonyHostTest PRIVATE Tests/HarmonyHostTest.cpp ${FATBOARD_COMMON_SOURCES})
+  fatboard_configure(HarmonyHostTest)
+  target_include_directories(HarmonyHostTest PRIVATE Source/Harmony)
+  target_compile_definitions(HarmonyHostTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
+  add_executable(HarmonyTest Tests/HarmonyTest.cpp)
+  target_include_directories(HarmonyTest PRIVATE Source/Harmony)
+  set_target_properties(HarmonyTest PROPERTIES CXX_STANDARD 17)
   add_executable(PinselTest Tests/PinselTest.cpp)
   target_include_directories(PinselTest PRIVATE Source/Pinsel Source/Echo Source/Verb)
   set_target_properties(PinselTest PROPERTIES CXX_STANDARD 17)

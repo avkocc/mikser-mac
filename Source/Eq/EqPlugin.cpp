@@ -1,6 +1,7 @@
 // Mikser EQ – eight band channel EQ with analyzer, in the spirit of Logic's Channel EQ. Engine: EqEngine.h
 // Drag a point on the curve: left/right = frequency, up/down = gain. Mouse wheel = width (Q), on the high/low pass = slope.
 // Double-click a point: band on/off. Double-click on an empty spot: a free bell band appears there.
+// 0.20: bands 2-7 can be dynamic - they only move while their range sticks out (Dynamic and Threshold knobs, or Cmd-drag a point).
 #include "FatboardKit.h"
 #include "EqEngine.h"
 #include <juce_dsp/juce_dsp.h>
@@ -12,6 +13,9 @@ namespace EqIds
     inline juce::String gain (int b)  { return "b" + juce::String (b + 1) + "_gain"; }
     inline juce::String q (int b)     { return "b" + juce::String (b + 1) + "_q"; }
     inline juce::String slope (int b) { return "b" + juce::String (b + 1) + "_slope"; }
+    inline juce::String dyn (int b)   { return "b" + juce::String (b + 1) + "_dyn"; }
+    inline juce::String thr (int b)   { return "b" + juce::String (b + 1) + "_thr"; }
+    inline juce::String autoThr (int b) { return "b" + juce::String (b + 1) + "_auto"; }
     static constexpr const char* output = "output";
     static constexpr const char* analyzer = "analyzer";
     static constexpr float defaultFreq[EqEngine::numBands] = { 30.0f, 80.0f, 200.0f, 600.0f, 2000.0f, 5000.0f, 10000.0f, 18000.0f };
@@ -56,6 +60,17 @@ public:
         addFloat (l, EqIds::output, "Output", -24.0f, 24.0f, 0.0f, db);
         addChoice (l, EqIds::analyzer, "Analyzer", { "Off", "Pre", "Post" }, 2);
         addBool (l, kActive, "In", true);
+        // 0.20, added at the end so every older parameter keeps its place in the host: the dynamic part of bands 2-7
+        for (int b = 0; b < EqEngine::numBands; ++b)
+        {
+            if (! EqIds::hasGain (b)) continue;
+            const auto n = juce::String (b + 1) + " ";
+            l.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { EqIds::dyn (b), 1 }, n + "Dynamic", juce::NormalisableRange<float> (-18.0f, 18.0f, 0.0f), 0.0f,
+                     juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return std::abs (v) < 0.05f ? juce::String ("off") : db (v); })));
+            l.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { EqIds::thr (b), 1 }, n + "Threshold", juce::NormalisableRange<float> (-60.0f, 0.0f, 0.0f), -30.0f,
+                     juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return db (v); })));
+            l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { EqIds::autoThr (b), 1 }, n + "Auto Threshold", true));
+        }
         return l;
     }
 
@@ -67,6 +82,11 @@ public:
         p.gainDb = EqIds::hasGain (b) ? apvts.getRawParameterValue (EqIds::gain (b))->load() : 0.0f;
         p.q = apvts.getRawParameterValue (EqIds::q (b))->load();
         p.slope = EqIds::hasGain (b) ? 1 : (int) apvts.getRawParameterValue (EqIds::slope (b))->load();
+        if (EqIds::hasGain (b))
+        {
+            p.dynDb = apvts.getRawParameterValue (EqIds::dyn (b))->load(); p.thrDb = apvts.getRawParameterValue (EqIds::thr (b))->load();
+            p.autoThr = apvts.getRawParameterValue (EqIds::autoThr (b))->load() > 0.5f;
+        }
         return p;
     }
 
@@ -77,6 +97,7 @@ public:
         {
             const auto p = bandParams (b);
             engine.setBand (b, active && p.on, p.freq, p.gainDb, p.q, p.slope);
+            engine.setDynamics (b, p.dynDb, p.thrDb, p.autoThr);
         }
         engine.setOutput (active ? value (EqIds::output) : 0.0f);
     }
@@ -137,7 +158,7 @@ public:
     explicit EqGraph (EqProcessor& p) : proc (p)
     {
         spectrum.fill (-120.0f); ring.fill (0.0f);
-        setTooltip ("Drag a point: frequency and gain. Mouse wheel: width (or slope on the high/low pass). Double-click a point: on/off. Double-click empty space: new band there. Alt-click: gain back to 0.");
+        setTooltip ("Drag a point: frequency and gain. Mouse wheel: width (or slope on the high/low pass). Double-click a point: on/off. Double-click empty space: new band there. Alt-click: gain back to 0. Cmd-drag a point up or down: make it dynamic (how far it moves while it sticks out).");
     }
 
     std::function<void (int)> onSelect;
@@ -217,13 +238,18 @@ public:
         std::array<EqEngine::BandParams, EqEngine::numBands> bands; for (int b = 0; b < EqEngine::numBands; ++b) bands[(size_t) b] = proc.bandParams (b);
         const int cols = (int) plot.getWidth() / 2 + 1; std::vector<float> total ((size_t) cols, 0.0f);
         const float out = proc.apvts.getRawParameterValue (EqIds::output)->load();
+        const bool running = proc.apvts.getRawParameterValue (FatboardProcessorBase::kActive)->load() > 0.5f;
+        std::array<float, EqEngine::numBands> live {};      // where each dynamic band is right now - the curves breathe with the sound
+        for (int b = 0; b < EqEngine::numBands; ++b)
+            if (running && bands[(size_t) b].on && isDynamic (b, bands[(size_t) b])) live[(size_t) b] = proc.engine.getDynamicDb (b);
         for (int b = 0; b < EqEngine::numBands; ++b)
         {
             if (! bands[(size_t) b].on) continue;
             juce::Path p, fill; const float zero = yOf (0.0f);
+            const auto curve = EqEngine::curveOf (b, bands[(size_t) b], sampleRate, live[(size_t) b]);     // designed once per band, not once per pixel
             for (int i = 0; i < cols; ++i)
             {
-                const float x = plot.getX() + (float) i * 2.0f, d = (float) EqEngine::bandDb (b, bands[(size_t) b], sampleRate, hzOfX (x));
+                const float x = plot.getX() + (float) i * 2.0f, d = (float) curve.db (hzOfX (x));
                 total[(size_t) i] += d; const float y = yOf (juce::jmax (d, -rangeDb * 1.5f));
                 if (i == 0) { p.startNewSubPath (x, y); fill.startNewSubPath (x, zero); fill.lineTo (x, y); } else { p.lineTo (x, y); fill.lineTo (x, y); }
             }
@@ -234,7 +260,20 @@ public:
         }
         juce::Path sum;
         for (int i = 0; i < cols; ++i) { const float x = plot.getX() + (float) i * 2.0f, y = yOf (juce::jmax (total[(size_t) i] + out, -rangeDb * 1.5f)); if (i == 0) sum.startNewSubPath (x, y); else sum.lineTo (x, y); }
-        FatboardLookAndFeel::glowStroke (g, sum, proc.apvts.getRawParameterValue (FatboardProcessorBase::kActive)->load() > 0.5f ? acc : dim, 2.4f, 0.8f);
+        FatboardLookAndFeel::glowStroke (g, sum, running ? acc : dim, 2.4f, 0.8f);
+
+        // a dynamic band shows its reach: a stem from the point to where it can go, and a small bead where it is right now
+        for (int b = 0; b < EqEngine::numBands; ++b)
+        {
+            const auto& bp = bands[(size_t) b]; if (! isDynamic (b, bp)) continue;
+            const auto pos = handlePos (b, bp); const auto c = EqIds::colour (b); const float k = b == 1 || b == 6 ? 0.5f : 1.0f;
+            auto yAt = [&] (float d) { return juce::jlimit (plot.getY() + 3.0f, plot.getBottom() - 3.0f, yOf (juce::jlimit (-rangeDb, rangeDb, ((float) bp.gainDb + d) * k))); };
+            const float yEnd = yAt ((float) bp.dynDb), yNow = yAt (live[(size_t) b]);
+            g.setColour (c.withAlpha (bp.on ? 0.75f : 0.35f));
+            g.fillRect (juce::Rectangle<float> (pos.x - 1.0f, juce::jmin (pos.y, yEnd), 2.0f, std::abs (yEnd - pos.y)));
+            g.fillRoundedRectangle (juce::Rectangle<float> (14.0f, 3.0f).withCentre ({ pos.x, yEnd }), 1.5f);
+            if (bp.on && running) { g.setColour (c.brighter (0.6f)); g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ pos.x, yNow })); }
+        }
 
         // handles
         for (int b = 0; b < EqEngine::numBands; ++b)
@@ -267,6 +306,14 @@ public:
     void mouseDrag (const juce::MouseEvent& e) override
     {
         if (dragging < 0) return;
+        if (e.mods.isCommandDown() && EqIds::hasGain (dragging))
+        {   // Cmd-drag: the point stays, you pull out how far the band moves while it sticks out
+            auto* gp = proc.apvts.getParameter (EqIds::gain (dragging)); auto* dp = proc.apvts.getParameter (EqIds::dyn (dragging));
+            const float k = dragging == 1 || dragging == 6 ? 0.5f : 1.0f, gain = gp->convertFrom0to1 (gp->getValue());
+            const float want = dbOfY (juce::jlimit (plot.getY(), plot.getBottom(), e.position.y)) / k - gain;
+            dp->setValueNotifyingHost (dp->convertTo0to1 (juce::jlimit (-18.0f, 18.0f, std::abs (want) < 0.4f ? 0.0f : want)));
+            return;
+        }
         const float fine = e.mods.isShiftDown() ? 0.15f : 1.0f;
         auto* fp = proc.apvts.getParameter (EqIds::freq (dragging));
         const float hzNow = hzOfX (juce::jlimit (plot.getX(), plot.getRight(), e.position.x));
@@ -348,12 +395,13 @@ private:
     }
     void begin (int b)
     {
-        for (auto id : { EqIds::freq (b), EqIds::gain (b) }) if (auto* p = proc.apvts.getParameter (id)) p->beginChangeGesture();
+        for (auto id : { EqIds::freq (b), EqIds::gain (b), EqIds::dyn (b) }) if (auto* p = proc.apvts.getParameter (id)) p->beginChangeGesture();
     }
     void end (int b)
     {
-        for (auto id : { EqIds::freq (b), EqIds::gain (b) }) if (auto* p = proc.apvts.getParameter (id)) p->endChangeGesture();
+        for (auto id : { EqIds::freq (b), EqIds::gain (b), EqIds::dyn (b) }) if (auto* p = proc.apvts.getParameter (id)) p->endChangeGesture();
     }
+    static bool isDynamic (int b, const EqEngine::BandParams& p) { return EqIds::hasGain (b) && std::abs (p.dynDb) > 0.05; }
     void showMenu (int b)
     {
         juce::PopupMenu m; m.setLookAndFeel (&getLookAndFeel());
@@ -361,6 +409,7 @@ private:
         m.addSectionHeader (juce::String (b + 1) + "  " + EqIds::bandName[b]);
         m.addItem (1, on ? "Switch off" : "Switch on");
         if (EqIds::hasGain (b)) m.addItem (2, "Gain to 0 dB");
+        if (isDynamic (b, proc.bandParams (b))) m.addItem (4, "Dynamic off");
         m.addItem (3, "Back to default");
         juce::Component::SafePointer<EqGraph> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options(), [safe, b, on] (int r)
@@ -368,7 +417,8 @@ private:
             if (safe == nullptr) return;
             if (r == 1) safe->setValue (EqIds::on (b), on ? 0.0f : 1.0f);
             if (r == 2) safe->setValue (EqIds::gain (b), 0.0f);
-            if (r == 3) for (auto id : { EqIds::freq (b), EqIds::gain (b), EqIds::q (b), EqIds::slope (b) })
+            if (r == 4) safe->setValue (EqIds::dyn (b), 0.0f);
+            if (r == 3) for (auto id : { EqIds::freq (b), EqIds::gain (b), EqIds::q (b), EqIds::slope (b), EqIds::dyn (b), EqIds::thr (b), EqIds::autoThr (b) })
                 if (auto* p = safe->proc.apvts.getParameter (id)) { p->beginChangeGesture(); p->setValueNotifyingHost (p->getDefaultValue()); p->endChangeGesture(); }
         });
     }
@@ -409,7 +459,7 @@ class EqEditor : public FatboardEditorBase
 {
 public:
     explicit EqEditor (EqProcessor& p)
-        : FatboardEditorBase (p, FatboardColours::ice, "EQ", "SHAPE IT.", "SEE IT.", "Drag the points. Wheel = width. Double-click empty space for a new band. Cut narrow, boost wide."),
+        : FatboardEditorBase (p, FatboardColours::ice, "EQ", "SHAPE IT.", "SEE IT.", "Drag the points. Wheel = width. Double-click empty space for a new band. Dynamic: the band only moves while its range sticks out."),
           proc (p), graph (p), output (addKnob (EqIds::output, "Output")), analyzer (addPills (EqIds::analyzer, "Analyzer"))
     {
         addAndMakeVisible (graph); addAndMakeVisible (bars);
@@ -424,7 +474,12 @@ public:
             };
             addAndMakeVisible (bb);
         }
-        for (auto* k : { &freqKnob, &gainKnob, &qKnob }) addAndMakeVisible (k);
+        for (auto* k : { &freqKnob, &gainKnob, &qKnob, &dynKnob, &thrKnob }) addAndMakeVisible (k);
+        dynKnob.slider.setTooltip ("Dynamic: how far this band moves while its range sticks out. -6 dB: up to 6 dB lower in those moments, untouched otherwise. 0 = a plain band. Also: Cmd-drag the point.");
+        thrKnob.slider.setTooltip ("Threshold: from which level of this band it starts to move. With AUTO there is nothing to set.");
+        autoButton.setClickingTogglesState (true);
+        autoButton.setTooltip ("Auto threshold: the band compares its share of the sound with its usual share. Works at any level, leaves steady sound alone. Off: you set the level yourself.");
+        addAndMakeVisible (autoButton);
         graph.onSelect = [this] (int b) { attachBand (b); };
         attachBand (graph.selected);
 
@@ -433,6 +488,11 @@ public:
                                           { "b5_on", 1 }, { "b5_freq", 3500.0f }, { "b5_gain", 2.0f }, { "b5_q", 0.9f }, { "b7_on", 1 }, { "b7_freq", 11000.0f }, { "b7_gain", 3.0f } } },
             { "Vocal: Less Boxy", { { "b1_on", 1 }, { "b1_freq", 80.0f }, { "b1_slope", 3 }, { "b4_on", 1 }, { "b4_freq", 500.0f }, { "b4_gain", -4.0f }, { "b4_q", 1.6f } } },
             { "Vocal: Air", { { "b7_on", 1 }, { "b7_freq", 12000.0f }, { "b7_gain", 4.0f }, { "b7_q", 0.6f } } },
+            { "Vocal: Tame Harsh (dynamic)", { { "b1_on", 1 }, { "b1_freq", 90.0f }, { "b1_slope", 3 }, { "b5_on", 1 }, { "b5_freq", 3200.0f }, { "b5_gain", 0.0f }, { "b5_q", 1.4f }, { "b5_dyn", -6.0f }, { "b5_auto", 1 } } },
+            { "Vocal: De-Mud (dynamic)", { { "b1_on", 1 }, { "b1_freq", 90.0f }, { "b1_slope", 3 }, { "b3_on", 1 }, { "b3_freq", 260.0f }, { "b3_gain", 0.0f }, { "b3_q", 1.2f }, { "b3_dyn", -5.0f }, { "b3_auto", 1 } } },
+            { "Vocal: Soft & Round (dynamic)", { { "b1_on", 1 }, { "b1_freq", 80.0f }, { "b1_slope", 3 }, { "b3_on", 1 }, { "b3_freq", 220.0f }, { "b3_gain", 1.5f }, { "b3_q", 0.9f },
+                                                 { "b5_on", 1 }, { "b5_freq", 3200.0f }, { "b5_gain", 0.0f }, { "b5_q", 1.2f }, { "b5_dyn", -5.0f }, { "b5_auto", 1 },
+                                                 { "b7_on", 1 }, { "b7_freq", 8000.0f }, { "b7_gain", 0.0f }, { "b7_q", 0.71f }, { "b7_dyn", -3.0f }, { "b7_auto", 1 } } },
             { "Beat: Room For The Vocal", { { "b5_on", 1 }, { "b5_freq", 2500.0f }, { "b5_gain", -2.5f }, { "b5_q", 0.8f } } },
             { "808: Clean The Mud", { { "b1_on", 1 }, { "b1_freq", 28.0f }, { "b1_slope", 3 }, { "b3_on", 1 }, { "b3_freq", 250.0f }, { "b3_gain", -3.5f }, { "b3_q", 1.0f } } },
             { "Telephone", { { "b1_on", 1 }, { "b1_freq", 450.0f }, { "b1_slope", 3 }, { "b8_on", 1 }, { "b8_freq", 3200.0f }, { "b8_slope", 3 }, { "b5_on", 1 }, { "b5_freq", 1500.0f }, { "b5_gain", 6.0f }, { "b5_q", 1.0f } } },
@@ -443,10 +503,19 @@ public:
 private:
     void attachBand (int b)
     {
-        freqAtt.reset(); gainAtt.reset(); qAtt.reset(); slopePills.reset();
+        freqAtt.reset(); gainAtt.reset(); qAtt.reset(); dynAtt.reset(); thrAtt.reset(); autoAtt.reset(); slopePills.reset();
         freqAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, EqIds::freq (b), freqKnob.slider);
         qAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, EqIds::q (b), qKnob.slider);
-        if (EqIds::hasGain (b)) { gainAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, EqIds::gain (b), gainKnob.slider); gainKnob.setVisible (true); }
+        const bool dynamic = EqIds::hasGain (b);
+        dynKnob.setVisible (dynamic); thrKnob.setVisible (dynamic); autoButton.setVisible (dynamic);
+        if (dynamic)
+        {
+            gainAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, EqIds::gain (b), gainKnob.slider); gainKnob.setVisible (true);
+            dynAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, EqIds::dyn (b), dynKnob.slider);
+            thrAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, EqIds::thr (b), thrKnob.slider);
+            autoAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, EqIds::autoThr (b), autoButton);
+            dynKnob.slider.setDoubleClickReturnValue (true, 0.0); thrKnob.slider.setDoubleClickReturnValue (true, -30.0);
+        }
         else
         {
             gainKnob.setVisible (false);
@@ -469,14 +538,22 @@ private:
         r.removeFromTop (6);
         auto controls = r;
         const int kw = controls.getHeight();
-        auto right = controls.removeFromRight (kw + 270);
+        auto right = controls.removeFromRight (kw + 16 + 190);
         output.setBounds (right.removeFromRight (kw).withSizeKeepingCentre (kw, kw)); right.removeFromRight (16);
         analyzer.setBounds (right.withSizeKeepingCentre (right.getWidth(), 62).translated (0, -10));
-        auto knobs = controls;
-        freqKnob.setBounds (knobs.removeFromLeft (kw + 20).withSizeKeepingCentre (kw, kw));
-        if (gainKnob.isVisible()) gainKnob.setBounds (knobs.removeFromLeft (kw + 20).withSizeKeepingCentre (kw, kw));
-        qKnob.setBounds (knobs.removeFromLeft (kw + 20).withSizeKeepingCentre (kw, kw));
-        if (slopePills != nullptr) slopePills->setBounds (knobs.reduced (6, 0).withTrimmedTop (kw / 2 - 30).withHeight (62));
+        auto knobs = controls; knobs.removeFromRight (8);
+        if (gainKnob.isVisible())
+        {   // a shelf or bell: five knobs side by side - where, how much, how wide | how far it moves, from when
+            const int cw = knobs.getWidth() / 5;
+            for (auto* k : { &freqKnob, &gainKnob, &qKnob, &dynKnob, &thrKnob }) k->setBounds (knobs.removeFromLeft (cw).reduced (1, 0));
+            autoButton.setBounds (thrKnob.getRight() - 50, thrKnob.getY(), 50, 22);
+        }
+        else
+        {
+            freqKnob.setBounds (knobs.removeFromLeft (kw + 20).withSizeKeepingCentre (kw, kw));
+            qKnob.setBounds (knobs.removeFromLeft (kw + 20).withSizeKeepingCentre (kw, kw));
+            if (slopePills != nullptr) slopePills->setBounds (knobs.reduced (6, 0).withTrimmedTop (kw / 2 - 30).withHeight (62));
+        }
     }
 
     void tick() override
@@ -487,10 +564,23 @@ private:
         freqKnob.setLabel ("Freq  " + proc.apvts.getParameter (EqIds::freq (b))->getCurrentValueAsText());
         if (EqIds::hasGain (b)) gainKnob.setLabel ("Gain  " + proc.apvts.getParameter (EqIds::gain (b))->getCurrentValueAsText());
         qKnob.setLabel (juce::String (EqIds::hasGain (b) ? "Q  " : "Resonance  ") + juce::String (p.q, 2));
+        const bool dynamic = EqIds::hasGain (b) && std::abs (p.dynDb) > 0.05; const float liveDyn = dynamic && p.on ? proc.engine.getDynamicDb (b) : 0.0f;
+        if (EqIds::hasGain (b))
+        {
+            dynKnob.setLabel ("Dynamic  " + proc.apvts.getParameter (EqIds::dyn (b))->getCurrentValueAsText());
+            thrKnob.setLabel (p.autoThr ? juce::String ("Threshold  auto") : "Thresh  " + proc.apvts.getParameter (EqIds::thr (b))->getCurrentValueAsText());
+            // the threshold only matters once the band is dynamic, and its knob only when you set it by hand
+            thrKnob.slider.setEnabled (! p.autoThr); thrKnob.setAlpha (dynamic && ! p.autoThr ? 1.0f : 0.45f); autoButton.setAlpha (dynamic ? 1.0f : 0.55f);
+        }
         for (auto* bb : bandButtons) bb->repaint();
         if (! active()) { setStatus ("Bypassed."); return; }
         juce::String s; s << "Band " << (b + 1) << ": " << EqIds::bandName[b] << (p.on ? "" : " (off)") << "  " << juce::String::fromUTF8 ("\xc2\xb7") << "  " << hzText ((float) p.freq);
         if (EqIds::hasGain (b)) s << "  " << (p.gainDb > 0.05 ? "+" : "") << juce::String (p.gainDb, 1) << " dB  Q " << juce::String (p.q, 2);
+        if (dynamic)
+        {
+            s << "\nDynamic: now " << (liveDyn > 0.05f ? "+" : "") << juce::String (liveDyn, 1) << " dB of " << (p.dynDb > 0 ? "+" : "") << juce::String (p.dynDb, 1);
+            if (! p.autoThr) { const float lv = proc.engine.getDetectorDb (b); s << "  " << juce::String::fromUTF8 ("\xc2\xb7") << "  band level " << (lv < -90.0f ? juce::String ("-") : juce::String (lv, 0) + " dB"); }
+        }
         else s << "  " << EqEngine::slopeDb[juce::jlimit (0, 5, p.slope)] << " dB/oct";
         setStatus (s);
     }
@@ -498,8 +588,10 @@ private:
 
     EqProcessor& proc; EqGraph graph; BigKnob& output; PillGroup& analyzer; LevelBars bars;
     juce::OwnedArray<BandButton> bandButtons;
-    BigKnob freqKnob { "Freq" }, gainKnob { "Gain" }, qKnob { "Q" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> freqAtt, gainAtt, qAtt;
+    BigKnob freqKnob { "Freq" }, gainKnob { "Gain" }, qKnob { "Q" }, dynKnob { "Dynamic" }, thrKnob { "Threshold" };
+    juce::TextButton autoButton { "AUTO" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> freqAtt, gainAtt, qAtt, dynAtt, thrAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoAtt;
     std::unique_ptr<PillGroup> slopePills;
 };
 

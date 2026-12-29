@@ -85,6 +85,23 @@ jobs:
             !build/**/*_artefacts
           key: mac-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: mac-${{ hashFiles('CMakeLists.txt') }}-
+      - name: Engine tests on this Mac
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          # The plain C++ engine tests, built for the processor of this machine. Apple Silicon multiplies and adds in one
+          # step, which rounds differently from Intel: 0.19 shipped an EQ that was fine on Intel and gave "not a number"
+          # on a Mac (and that silences the whole mixer in FL). The EQ test stops the build, the others only report.
+          out="$RUNNER_TEMP/enginetests"; mkdir -p "$out"
+          run() { clang++ -O2 -std=c++17 -I"Source/$1" "Tests/$1Test.cpp" -o "$out/$1Test" && "$out/$1Test" > "$out/$1Test.log" 2>&1; }
+          uname -m
+          if ! run Eq; then tail -40 "$out/EqTest.log" || true; echo "::error::The EQ engine test fails on this Mac"; exit 1; fi
+          grep -c "\[ok\]" "$out/EqTest.log"
+          if [ -z "$ONLY" ]; then
+            for t in Platz Biss Echo Zwilling Glut Ton DeEss Verb Limit Shot Comp Multi Loud; do
+              run "$t" || { grep FAIL "$out/${t}Test.log" | head -5 || true; echo "::warning::The $t engine test reports a difference on this Mac"; }
+            done
+          fi
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DFATBOARD_LTO=${{ inputs.only == '' && 'ON' || 'OFF' }}
       - name: Build

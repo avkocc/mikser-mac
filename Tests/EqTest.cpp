@@ -1,5 +1,6 @@
 // Mikser EQ: does each band do what its numbers say, all the way up to 20 kHz?   g++ -O2 -std=c++17 -ISource/Eq Tests/EqTest.cpp
 #include "EqEngine.h"
+#include <limits>
 #include <cstdio>
 #include <random>
 #include <complex>
@@ -115,6 +116,46 @@ int main()
             for (size_t i = p; i < p + 128; ++i) { if (! first) worst = std::max (worst, std::abs (x[i] - last)); last = x[i]; first = false; } }
         std::printf ("sweep 200 Hz -> 8 kHz with +12 dB, switching on/off: largest step %.3f (sine alone 0.006)\n", worst); check (worst < 0.12f, "no clicks when you move or switch a band");
         bool finite = true; for (float v : x) finite = finite && std::isfinite (v); check (finite, "no NaN/inf");
+    }
+    {   // 0.19.1: on Apple Silicon a rounding hair under a square root made "not a number" out of about every third high pass
+        // setting, and that silenced the whole mixer. So: every band, everywhere it can be dragged, must give finite numbers.
+        // (This only bites when built for a processor that multiplies and adds in one step - the Mac build runs it natively.)
+        long total = 0, bad = 0;
+        for (double sr : { 44100.0, 48000.0, 96000.0 })
+            for (int band : { 0, 1, 2, 6, 7 })
+                for (int fi = 0; fi <= 240; ++fi) for (int gi = 0; gi <= 48; ++gi) for (int qi = 0; qi <= 10; ++qi)
+                {
+                    const bool cut = band == 0 || band == 7; if (cut && gi > 5) break;
+                    const double f = 10.0 * std::pow (2000.0, fi / 240.0), g = cut ? 0.0 : -24.0 + gi, q = 0.1 * std::pow (200.0, qi / 10.0);
+                    std::array<EqEngine::Biquad, EqEngine::maxSections> c; const int n = EqEngine::design (EqEngine::typeOf (band), f, g, q, cut ? gi : 1, sr, c);
+                    ++total; if (! EqEngine::isFinite (c, n)) ++bad;
+                }
+        std::printf ("\nevery band, every position: %ld settings, %ld not finite\n", total, bad); check (bad == 0, "no setting anywhere gives a filter that is not a number");
+    }
+    {   // dragging every band across the whole graph while sound runs: finite all the way, at 44.1 kHz in odd block sizes like FL sends them
+        EqEngine e; e.prepare (44100, 2); for (int i = 0; i < 8; ++i) e.setBand (i, true, 1000, 0, 1, 3); e.snap();
+        std::mt19937 rng (7); std::uniform_real_distribution<float> u (-0.5f, 0.5f); bool finite = true; float peak = 0;
+        for (int k = 0; k < 4000; ++k)
+        {
+            const int n = 1 + (k * 37) % 511; std::vector<float> l ((size_t) n), r ((size_t) n); for (int i = 0; i < n; ++i) l[(size_t) i] = r[(size_t) i] = u (rng);
+            const double pos = 0.5 - 0.5 * std::cos (k * 0.013), f = 10.0 * std::pow (2000.0, pos);
+            for (int b = 0; b < 8; ++b) e.setBand (b, (k / 300 + b) % 3 != 0, b % 2 ? f : 20000.0 / (f / 10.0), 24.0 * std::sin (k * 0.021 + b), 0.1 * std::pow (200.0, 0.5 + 0.5 * std::sin (k * 0.017 + b)), (k / 150 + b) % 6);
+            float* io[2] = { l.data(), r.data() }; e.process (io, 2, n);
+            for (int i = 0; i < n; ++i) { finite = finite && std::isfinite (l[(size_t) i]) && std::isfinite (r[(size_t) i]); peak = std::max (peak, std::abs (l[(size_t) i])); }
+        }
+        std::printf ("all eight bands dragged everywhere at once: peak %.1f\n", peak); check (finite, "the sound stays a number while everything moves");
+    }
+    {   // a broken value from a plugin in front must not stay: one bad block, then the EQ works again
+        EqEngine e; e.prepare (48000, 1); e.setBand (3, true, 1000, 6, 1, 1); e.setBand (0, true, 80, 0, 0.71, 3); e.snap();
+        std::vector<float> x (512, 0.1f); x[100] = std::numeric_limits<float>::quiet_NaN(); x[200] = std::numeric_limits<float>::infinity(); float* io[1] = { x.data() }; e.process (io, 1, 512);
+        bool clean = true; for (float v : x) clean = clean && std::isfinite (v);
+        std::vector<float> y (4800); for (size_t i = 0; i < y.size(); ++i) y[i] = 0.25f * (float) std::sin (2 * M_PI * 1000 * i / 48000.0); float* io2[1] = { y.data() }; e.process (io2, 1, (int) y.size());
+        bool finite = true; float pk = 0; for (size_t i = 2400; i < y.size(); ++i) { finite = finite && std::isfinite (y[i]); pk = std::max (pk, std::abs (y[i])); }
+        std::printf ("after a broken block from outside: next block peak %.3f (0.25 in, +6 dB bell at 1 kHz -> about 0.5)\n", pk);
+        check (clean, "a broken sample from outside does not leave the EQ as one"); check (finite && pk > 0.45f && pk < 0.55f, "and the EQ carries on right after, as if nothing happened");
+        e.setBand (3, true, std::numeric_limits<double>::quiet_NaN(), 6, 1, 1); e.setOutput (std::numeric_limits<double>::quiet_NaN());
+        std::vector<float> z (2048, 0.1f); float* io3[1] = { z.data() }; e.process (io3, 1, 2048); bool ok = true; for (float v : z) ok = ok && std::isfinite (v);
+        check (ok, "a broken setting from outside is ignored");
     }
     std::printf (fails ? "\nSOME CHECKS FAILED\n" : "\nALL CHECKS PASSED\n"); return fails;
 }

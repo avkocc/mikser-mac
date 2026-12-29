@@ -63,8 +63,8 @@ public:
         const double w0 = 2.0 * M_PI * f0 / sr;
         // analog poles: s^2 + d1 s + d0 (normalised) -> natural frequency wp = sqrt(d0), damping zeta = d1 / (2 wp)
         const double wp = std::sqrt (std::max (1.0e-12, p.d0)) * w0, zeta = p.d1 / (2.0 * std::sqrt (std::max (1.0e-12, p.d0)));
-        if (zeta <= 1.0) { c.a1 = -2.0 * std::exp (-zeta * wp) * std::cos (std::sqrt (1.0 - zeta * zeta) * wp); }
-        else             { c.a1 = -2.0 * std::exp (-zeta * wp) * std::cosh (std::sqrt (zeta * zeta - 1.0) * wp); }
+        if (zeta <= 1.0) { c.a1 = -2.0 * std::exp (-zeta * wp) * std::cos (std::sqrt (std::max (0.0, 1.0 - zeta * zeta)) * wp); }
+        else             { c.a1 = -2.0 * std::exp (-zeta * wp) * std::cosh (std::sqrt (std::max (0.0, zeta * zeta - 1.0)) * wp); }
         c.a2 = std::exp (-2.0 * zeta * wp);
 
         const double A0 = (1.0 + c.a1 + c.a2) * (1.0 + c.a1 + c.a2), A1 = (1.0 - c.a1 + c.a2) * (1.0 - c.a1 + c.a2), A2 = -4.0 * c.a2;
@@ -78,8 +78,11 @@ public:
 
         const double W0 = std::sqrt (std::max (0.0, B0)), W1 = std::sqrt (std::max (0.0, B1));
         const double S = 0.5 * (W0 + W1);
-        B2 = std::max (B2, -S * S);                                         // keep the roots real
-        c.b0 = 0.5 * (S + std::sqrt (S * S + B2));
+        // Keep the roots real. The max() under the root is not decoration: processors that multiply and add in one
+        // step (every Apple Silicon Mac) get a hair below zero here when B2 sits on its limit, and the root of that
+        // is "not a number" - which then runs through the whole mixer. Found on a Mac in 0.19, never seen on Intel.
+        B2 = std::max (B2, -S * S);
+        c.b0 = 0.5 * (S + std::sqrt (std::max (0.0, S * S + B2)));
         c.b1 = 0.5 * (W0 - W1);
         c.b2 = c.b0 != 0.0 ? -B2 / (4.0 * c.b0) : 0.0;
         return c;
@@ -188,6 +191,9 @@ public:
         return 0;
     }
 
+    static bool isFinite (const Biquad& c) { return std::isfinite (c.b0) && std::isfinite (c.b1) && std::isfinite (c.b2) && std::isfinite (c.a1) && std::isfinite (c.a2); }
+    static bool isFinite (const std::array<Biquad, maxSections>& s, int n) { for (int i = 0; i < n; ++i) if (! isFinite (s[(size_t) i])) return false; return true; }
+
     /** dB of one band at hz (digital, exactly what you hear). */
     static double bandDb (int band, const BandParams& b, double sr, double hz)
     {
@@ -210,9 +216,10 @@ public:
     void setBand (int i, bool on, double freq, double gainDb, double q, int slope)
     {
         if (i < 0 || i >= numBands) return;
+        if (! (std::isfinite (freq) && std::isfinite (gainDb) && std::isfinite (q))) return;      // a broken value from outside changes nothing
         auto& t = target[(size_t) i]; t.on = on; t.freq = freq; t.gainDb = gainDb; t.q = q; t.slope = slope;
     }
-    void setOutput (double db) { outTarget = std::pow (10.0, db / 20.0); }
+    void setOutput (double db) { if (std::isfinite (db)) outTarget = std::pow (10.0, std::clamp (db, -120.0, 48.0) / 20.0); }
 
     /** Jump straight to the targets (after loading a preset or at start). */
     void snap()
@@ -266,8 +273,13 @@ public:
                 for (int k = 0; k < n; ++k) x[k] = (float) (x[k] * (g0 + (g1 - g0) * (double) (k + 1) / (double) n));
             }
         }
-        // keep denormals away from the filter states
-        for (auto& b : state) for (auto& v : b.z) if (std::abs (v) < 1.0e-30) v = 0.0;
+        // keep denormals away from the filter states - and never keep something that is not a number: one such value
+        // (from here or from a plugin in front) would otherwise sit in the filter for good and silence the track
+        bool broken = false;
+        for (auto& b : state) for (auto& v : b.z) { if (! std::isfinite (v)) { v = 0.0; broken = true; } else if (std::abs (v) < 1.0e-30) v = 0.0; }
+        if (! std::isfinite (outGain)) { outGain = outTarget = 1.0; broken = true; }
+        if (broken)
+            for (int c = 0; c < numCh; ++c) for (int k = 0; k < numSamples; ++k) if (! std::isfinite (io[c][k])) io[c][k] = 0.0f;
     }
 
     double getSampleRate() const { return sr; }
@@ -297,7 +309,11 @@ private:
                 s.gain += std::abs (dG) < 1.0e-3 ? dG : dG * smoothCoef;
                 s.logQ += std::abs (dQ) < 1.0e-4 ? dQ : dQ * smoothCoef;
                 if (s.slope != t.slope) { s.slope = t.slope; std::fill (s.z.begin(), s.z.end(), 0.0); }
-                s.n = design (typeOf (i), std::exp (s.logF), s.gain, std::exp (s.logQ), s.slope, sr, s.c);
+                // second line of defence: a design that is not a finite number never reaches the sound - the band keeps
+                // the filter it had (or stays out of the way if it never had one)
+                std::array<Biquad, maxSections> fresh {}; const int n = design (typeOf (i), std::exp (s.logF), s.gain, std::exp (s.logQ), s.slope, sr, fresh);
+                if (isFinite (fresh, n)) { s.c = fresh; s.n = n; }
+                else if (! isFinite (s.c, s.n)) { s.c = {}; s.n = 0; }
                 s.dirty = false;
             }
             s.mixPrev = s.mix;

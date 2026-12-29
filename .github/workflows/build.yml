@@ -15,6 +15,10 @@ on:
         description: "Build macOS (about 30-40 minutes)"
         type: boolean
         default: true
+      mac_runner:
+        description: "macOS machine. Try macos-15 or macos-14 when macos-latest finds no free runner"
+        type: string
+        default: "macos-latest"
       only:
         description: "Quick test: build only this plugin, e.g. Sog (about 5 minutes, not for release). Empty = all"
         type: string
@@ -70,7 +74,7 @@ jobs:
 
   mac:
     if: ${{ github.event_name == 'push' || inputs.mac }}
-    runs-on: macos-latest
+    runs-on: ${{ inputs.mac_runner || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4

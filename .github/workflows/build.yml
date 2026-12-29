@@ -131,13 +131,18 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/pluginval.zip" https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
           mkdir -p "$RUNNER_TEMP/pv" && unzip -q "$RUNNER_TEMP/pluginval.zip" -d "$RUNNER_TEMP/pv"
           pv="$RUNNER_TEMP/pv/pluginval.app/Contents/MacOS/pluginval"
-          uname -m; bad=0; n=0
+          uname -m; bad=0; n=0; seen=""
           while IFS= read -r v; do
             name=$(basename "$v" .vst3)
             [ -f "$v/Contents/MacOS/$name" ] || continue          # a quick build leaves empty shells of the plugins it skipped
-            n=$((n + 1))
-            if "$pv" --strictness-level 5 --timeout-ms 240000 --validate-in-process --validate "$v" > "$RUNNER_TEMP/pv/$n.log" 2>&1; then echo "ok    $name"
-            else echo "FAIL  $name"; tail -40 "$RUNNER_TEMP/pv/$n.log" || true; echo "::error::$name does not pass validation on this Mac"; bad=1; fi
+            case "$seen" in *"|$name|"*) continue;; esac; seen="$seen|$name|"      # the build keeps a second copy of each bundle
+            n=$((n + 1)); log="$RUNNER_TEMP/pv/$n.log"; rc=0
+            "$pv" --strictness-level 5 --timeout-ms 240000 --validate-in-process --validate "$v" > "$log" 2>&1 || rc=$?
+            if grep -q "^SUCCESS" "$log" && ! grep -qE "FAILED|!!! Test" "$log"; then
+              # every test passed. pluginval 1.x can still abort while it quits ("mutex lock failed"), after the verdict - that is
+              # reported, but it is not a failed plugin test
+              if [ "$rc" -eq 0 ]; then echo "ok    $name"; else echo "ok    $name   (all tests passed; the validator aborted while quitting: $(grep -m1 -E "libc\+\+abi|received" "$log" || true))"; echo "::warning::$name: all tests passed, the validator aborted while quitting"; fi
+            else echo "FAIL  $name"; tail -40 "$log" || true; echo "::error::$name does not pass validation on this Mac"; bad=1; fi
           done < <(find build -type d -name "*.vst3" -path "*/VST3/*" | sort)
           echo "$n plugins validated"; [ "$n" -gt 0 ] || { echo "::error::no plugin found to validate"; exit 1; }
           exit $bad

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Fatboard VERSION 0.18.0 LANGUAGES C CXX)
+project(Fatboard VERSION 0.19.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -189,7 +189,7 @@ target_sources(Smash PRIVATE
 fatboard_configure(Smash)
 target_include_directories(Smash PRIVATE Source/Smash)
 
-# ---- Sog (reverse reverb: capture, render, drag the swell into the playlist) ------
+# ---- Sog (catch a word by holding a pad, render one of eight soft moves, play it in place or drag it into the playlist) ------
 juce_add_plugin(Sog
   PRODUCT_NAME "Mikser Swell"
   COMPANY_NAME "Mikser by Avko"

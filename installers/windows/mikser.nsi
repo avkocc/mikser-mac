@@ -95,6 +95,7 @@ Section "Mikser" SecMain
   !insertmacro RemoveOld "Zwilling"
   !insertmacro RemoveOld "Glut"
   !insertmacro RemoveOld "Ton"
+  !insertmacro RemoveOld "Mikser Paint"
   !insertmacro RemoveOld "FB Clean"
   !insertmacro RemoveOld "FB Clean Pro"
   !insertmacro RemoveOld "FB Stack"

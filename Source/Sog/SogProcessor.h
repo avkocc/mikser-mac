@@ -10,7 +10,7 @@
 class SogProcessor : public juce::AudioProcessor, public FatboardMetered, private juce::Timer
 {
 public:
-    enum class State { Empty, Armed, Recording, Ready };
+    enum class State { Empty, Armed, Recording, Ready, Holding, Tail };      // Holding / Tail: the pad is held down / just let go, the sound may still ring out
 
     SogProcessor();
     ~SogProcessor() override { stopTimer(); }
@@ -43,6 +43,17 @@ public:
     void arm()                 { state.store (State::Armed); }
     void cancel()              { if (state.load() == State::Armed || state.load() == State::Recording) state.store (hasCapture ? State::Ready : State::Empty); }
     void preview()             { previewPos.store (0); }
+    /** The big pad: held down while the part plays = exactly that part is captured. */
+    void holdDown()            { holdWanted.store (true); }
+    void holdUp()              { holdWanted.store (false); }
+    bool isHolding() const     { const auto s = state.load(); return s == State::Holding || s == State::Tail; }
+    /** Length of the captured part in seconds (from where the sound begins). */
+    double getCaptureSeconds() const { return (double) juce::jmax (0, capturedSamples.load() - wordStart.load()) / sr; }
+    /** One of the eight moves, with settings that were tuned for it (Soft and Level stay as they are). */
+    void applyMove (int type);
+    int  getMove() const       { return (int) apvts.getRawParameterValue (kType)->load(); }
+    /** After the clip was dragged into the playlist it must not be played a second time by Auto. */
+    void setAuto (bool on)     { if (auto* a = apvts.getParameter (kAuto)) a->setValueNotifyingHost (on ? 1.0f : 0.0f); }
     State getState() const     { return state.load(); }
     double getBpm() const      { return bpm.load(); }
     float getInputLevel() const { return inLevel.load(); }
@@ -54,6 +65,7 @@ public:
     /** Bar number of the word (1-based, assuming 4/4), or 0 when unknown. */
     double getWordBar() const  { return hasPos.load() ? (wordPpq.load() + (double) leadInMs * 0.001 * bpm.load() / 60.0) / 4.0 + 1.0 : 0.0; }
     bool isAutoPlaying() const { return autoNow.load(); }
+    bool isSongPlaying() const { return songPlaying.load(); }
     /** A copy of the current swell (empty if nothing captured yet). */
     juce::AudioBuffer<float> getSwell() const;
     /** Writes the swell as a 24-bit WAV into the temp folder and returns it (invalid file if nothing to write). */
@@ -78,10 +90,11 @@ public:
 
     // TUNE
     static constexpr float startThreshold = 0.02f;      // -34 dB: louder than this = "the sound started"
-    static constexpr float preRollMs = 45.0f;           // looked through backwards at the trigger to find where the sound really begins
+    static constexpr float preRollMs = 250.0f;          // kept at all times, so a capture can begin a little before the trigger
     static constexpr float leadInMs = 3.0f;             // kept in front of that point
     static constexpr float onsetFloor = 0.2f;           // "really begins" = last moment the level was under this share of the threshold
-    static constexpr float maxCaptureSec = 2.5f;
+    static constexpr float maxCaptureSec = 6.0f;        // a whole phrase
+    static constexpr float holdLookBackMs = 120.0f;     // pad pressed while the sound is already running: how far back the last quiet moment is looked for
 
 private:
     void timerCallback() override;
@@ -95,6 +108,8 @@ private:
     // capture (audio thread writes while Armed/Recording; message thread reads once it is Ready)
     juce::AudioBuffer<float> pre, capture;
     int prePos = 0, capLen = 0, quietRun = 0;
+    std::atomic<bool> holdWanted { false }, songPlaying { false }; int holdAt = 0, tailLeft = 0; double holdPpq = 0.0; bool holdHasPos = false;
+    void finishHold();
     std::atomic<int> wordStart { 0 };                   // index in `capture` where the word begins
     // where the word sits in the song (quarter notes from the start), known when captured while the song was running
     std::atomic<double> wordPpq { 0.0 }; std::atomic<bool> hasPos { false }, autoNow { false };

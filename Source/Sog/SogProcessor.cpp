@@ -9,24 +9,24 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout()
     auto knob = [&] (const char* id, const char* name, float def)
     { layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id, 1 }, name, juce::NormalisableRange<float> (0.0f, 1.0f, 0.001f), def, pct)); };
     layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { SogProcessor::kType, 1 }, "Type",
-        juce::StringArray { "Reverb", "Echo", "Stutter", "Spin", "Freeze" }, 0));
+        juce::StringArray { "Reverse Reverb", "Reverse Delay", "Stutter", "DJ Spin", "Freeze", "Repeat", "Tape Stop", "Demon" }, 5));
     layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { SogProcessor::kDir, 1 }, "Direction",
-        juce::StringArray { "Before", "After" }, 0));
+        juce::StringArray { "Before", "After" }, 1));
     layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { SogProcessor::kLength, 1 }, "Length",
-        juce::StringArray { "1/8", "1/4", "1/2", "1", "2", "4" }, 3));
-    knob (SogProcessor::kSize, "Size", 0.5f);
-    knob (SogProcessor::kTone, "Tone", 0.5f);
-    knob (SogProcessor::kWidth, "Width", 0.6f);
+        juce::StringArray { "1/8", "1/4", "1/2", "1", "2", "4" }, 4));
+    knob (SogProcessor::kSize, "Size", 0.5f);                     // the defaults are the settings of the first move, Repeat
+    knob (SogProcessor::kTone, "Tone", 0.45f);
+    knob (SogProcessor::kWidth, "Width", 0.7f);
     knob (SogProcessor::kTremolo, "Tremolo", 0.6f);
     layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { SogProcessor::kTremDiv, 1 }, "Rate",
         juce::StringArray { "Off", "1/8", "1/16", "1/32" }, 0));
-    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { SogProcessor::kLowCut, 1 }, "Low Cut", true));
+    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { SogProcessor::kLowCut, 1 }, "Low Cut", false));
     knob (SogProcessor::kDrive, "Drive", 0.0f);
     knob (SogProcessor::kLevel, "Level", 0.7f);
     knob (SogProcessor::kSweep, "Sweep", 0.0f);
     knob (SogProcessor::kRise, "Rise", 0.0f);
     knob (SogProcessor::kSoft, "Soft", 0.6f);
-    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { SogProcessor::kAuto, 1 }, "Auto", false));
+    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { SogProcessor::kAuto, 1 }, "Auto", true));
     layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SogProcessor::kNudge, 1 }, "Nudge", juce::NormalisableRange<float> (-60.0f, 60.0f, 0.5f), 0.0f,
         juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return (v > 0.2f ? "+" : "") + juce::String (juce::roundToInt (v)) + " ms"; })));
     return layout;
@@ -88,7 +88,9 @@ void SogProcessor::timerCallback()
     captureFresh.store (false); lastKey = key;
 
     const int ws = juce::jlimit (0, juce::jmax (0, n - 64), wordStart.load());
-    juce::AudioBuffer<float> src (capture.getArrayOfWritePointers(), 2, ws, n - ws);      // from where the word begins; the audio thread does not write while Ready
+    juce::AudioBuffer<float> src (2, n - ws);                                              // a copy, from where the word begins: a new capture may start while this one is still being rendered
+    for (int ch = 0; ch < 2; ++ch) src.copyFrom (ch, 0, capture, ch, ws, n - ws);
+    if (state.load() != State::Ready) return;
     auto out = std::make_shared<juce::AudioBuffer<float>> (SogRenderer::render (src, sr, p));
     {
         const juce::SpinLock::ScopedLockType l (swellLock);
@@ -96,7 +98,7 @@ void SogProcessor::timerCallback()
         if (retired.size() > 6) retired.erase (retired.begin());
         swell = out;
     }
-    clipAfter.store (p.dir == SogRenderer::After); clipReplaces.store (SogRenderer::replacesWord (p));
+    clipAfter.store (p.dir == SogRenderer::After || SogRenderer::alwaysAfter (p.type)); clipReplaces.store (SogRenderer::replacesWord (p));
     swellChanged.store (true);
     renderCount.fetch_add (1);
 }
@@ -114,12 +116,14 @@ juce::File SogProcessor::writeWav()
     if (! license.isLicensed()) return {};          // demo: capture and preview work, the file needs a login
     const auto buf = getSwell();
     if (buf.getNumSamples() < 64) return {};
-    auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Mikser Sog");
-    dir.createDirectory();
+    // a place that stays: the project keeps pointing at this file
+    auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Mikser").getChildFile ("Swell");
+    if (! dir.createDirectory().wasOk()) { dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Mikser Swell"); dir.createDirectory(); }
     static const char* len[6] = { "eighth bar", "quarter bar", "half bar", "1 bar", "2 bars", "4 bars" };
-    static const char* kind[5] = { "reverb", "echo", "stutter", "spin", "freeze" };
-    const juce::String what = juce::String (kind[juce::jlimit (0, 4, (int) apvts.getRawParameterValue (kType)->load())]) + (clipAfter.load() ? " after " : " before ");
-    const auto file = dir.getChildFile ("Sog " + what + juce::String (juce::roundToInt (bpm.load())) + " bpm " + len[juce::jlimit (0, 5, (int) apvts.getRawParameterValue (kLength)->load())]
+    static const char* kind[SogRenderer::numTypes] = { "reverse reverb", "reverse delay", "stutter", "spin", "freeze", "repeat", "tape stop", "demon" };
+    const juce::String what = juce::String (kind[juce::jlimit (0, (int) SogRenderer::numTypes - 1, (int) apvts.getRawParameterValue (kType)->load())]) + (clipReplaces.load() ? " instead " : clipAfter.load() ? " after " : " before ");
+    while (dir.getChildFile ("Swell " + what + juce::String (juce::roundToInt (bpm.load())) + " bpm " + len[juce::jlimit (0, 5, (int) apvts.getRawParameterValue (kLength)->load())] + " " + juce::String (wavCounter + 1) + ".wav").existsAsFile()) ++wavCounter;
+    const auto file = dir.getChildFile ("Swell " + what + juce::String (juce::roundToInt (bpm.load())) + " bpm " + len[juce::jlimit (0, 5, (int) apvts.getRawParameterValue (kLength)->load())]
                                          + " " + juce::String (++wavCounter) + ".wav");
     file.deleteFile();
     juce::WavAudioFormat wav;
@@ -146,7 +150,18 @@ void SogProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuff
         if (auto b = pos->getBpm()) if (*b > 20.0) bpm.store (*b);
         playing = pos->getIsPlaying(); if (auto q = pos->getPpqPosition()) { blockPpq = *q; ppqKnown = true; }
     }
+    songPlaying.store (playing);
     const double samplesPerBeat = sr * 60.0 / juce::jlimit (20.0, 400.0, bpm.load());
+
+    // ---- the pad went down: from here on everything is kept, together with the last quarter second before it ----
+    const bool want = holdWanted.load();
+    if (want && state.load() != State::Holding && state.load() != State::Tail && capture.getNumSamples() > pre.getNumSamples() + 64)
+    {
+        const int pl = pre.getNumSamples();
+        for (int k = 0; k < pl; ++k) { const int rp = (prePos + k) % pl; capture.setSample (0, k, pre.getSample (0, rp)); capture.setSample (1, k, pre.getSample (1, rp)); }
+        capLen = holdAt = pl; quietRun = 0; holdHasPos = playing && ppqKnown; holdPpq = blockPpq;
+        state.store (State::Holding);
+    }
 
     // ---- capture: wait for the sound, then take it from a few ms before its start ----
     const State st = state.load();
@@ -189,6 +204,14 @@ void SogProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuff
                 capturedSamples.store (capLen); hasCapture = true; captureFresh.store (true);
                 state.store (State::Ready);
             }
+        }
+        if (const State now = state.load(); now == State::Holding || now == State::Tail)
+        {
+            if (capLen < capMax) { capture.setSample (0, capLen, l); capture.setSample (1, capLen, r); ++capLen; }
+            quietRun = a < startThreshold * 0.5f ? quietRun + 1 : 0;
+            if (capLen >= capMax) finishHold();
+            else if (now == State::Holding && ! want) { state.store (State::Tail); tailLeft = (int) (0.15 * sr); }               // let go: the word may ring out, but not for long
+            else if (now == State::Tail && (--tailLeft <= 0 || quietRun > (int) (0.04 * sr))) finishHold();
         }
         pre.setSample (0, prePos, l); pre.setSample (1, prePos, r); prePos = (prePos + 1) % preLen;
     }
@@ -242,9 +265,16 @@ void SogProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuff
         const juce::int64 first = (juce::int64) std::llround (after ? -wordSample : (double) sLen - (wordSample + leadIn));
         if (first < sLen && first + n > 0)
         {
+            // a clip that stands in for the word: the word on the track makes room for it, with a short crossfade at both ends
+            const bool replaces = clipReplaces.load(); const juce::int64 wordLen = juce::jmax (0, capturedSamples.load() - wordStart.load()); const float dip = juce::jmax (1.0f, 0.002f * (float) sr);      // as long as the clip's own fade-in: together they add up to the word
             for (int i = 0; i < n; ++i)
             {
                 const juce::int64 c = first + i; if (c < 0 || c >= sLen) continue;
+                if (replaces && c < wordLen)
+                {
+                    const float keep = 1.0f - juce::jmin (1.0f, (float) juce::jmin (c, wordLen - 1 - c) / dip);
+                    for (int ch = 0; ch < nCh; ++ch) buffer.setSample (ch, i, buffer.getSample (ch, i) * keep);
+                }
                 for (int ch = 0; ch < nCh; ++ch) buffer.addSample (ch, i, audioSwell->getSample (ch, (int) c));
             }
             playedAuto = true;
@@ -253,12 +283,55 @@ void SogProcessor::processMain (juce::AudioBuffer<float>& buffer, juce::MidiBuff
     autoNow.store (playedAuto);
 }
 
+// Audio thread. The pad was let go (or the buffer is full): find where the sound begins and ends in what was kept.
+void SogProcessor::finishHold()
+{
+    const int n = capLen; const float thr = startThreshold;
+    auto level = [this] (int k) { return juce::jmax (std::abs (capture.getSample (0, k)), std::abs (capture.getSample (1, k))); };
+    auto nothing = [this] { hasCapture = false; capturedSamples.store (0); hasPos.store (false); state.store (State::Empty); };
+    // the start. Sound already running when the pad went down: back to the last quiet moment, if there was one shortly before
+    // (a finger is always a little late). Silence at that moment: forward to the first sound.
+    bool running = false; for (int k = holdAt; k < juce::jmin (n, holdAt + (int) (0.010 * sr)); ++k) running |= level (k) > thr;
+    int first = holdAt; if (! running) while (first < n && level (first) <= thr) ++first;
+    if (first >= n) { nothing(); return; }
+    int onset = running ? holdAt : juce::jmax (holdAt, first - (int) (0.02 * sr));
+    const int quietNeed = juce::jmax (8, (int) (0.002 * sr)), back = juce::jmax (0, first - (int) (holdLookBackMs * 0.001 * sr)); int run = 0;
+    for (int k = first; k >= back; --k) { run = level (k) < thr * onsetFloor ? run + 1 : 0; if (run >= quietNeed) { onset = k + quietNeed; break; } }
+    const int ws = juce::jmax (0, onset - (int) (leadInMs * 0.001 * sr));
+    // the end: where the sound stops, plus a short ring-out
+    int last = n - 1; while (last > ws && level (last) <= thr * 0.5f) --last;
+    const int end = juce::jmin (n, last + (int) (0.06 * sr));
+    if (end - ws < (int) (0.05 * sr)) { nothing(); return; }
+    wordStart.store (ws); capLen = end; capturedSamples.store (end); hasCapture = true; captureFresh.store (true);
+    if (holdHasPos) { wordPpq.store (holdPpq + (double) (ws - holdAt) / (sr * 60.0 / juce::jlimit (20.0, 400.0, bpm.load()))); hasPos.store (true); } else hasPos.store (false);
+    state.store (State::Ready);
+}
+
+// Settings that were tuned for each move: where it sits against the word, how long it is, how it sounds. Soft and Level are the user's.
+void SogProcessor::applyMove (int type)
+{
+    struct Preset { int dir, length; float size, tone, width, sweep; int rate; bool lowCut; };
+    static const Preset presets[SogRenderer::numTypes] = {
+        /* Reverse Reverb */ { 0, 3, 0.55f, 0.45f, 0.70f, 0.30f, 0, true  },
+        /* Reverse Delay  */ { 0, 3, 0.50f, 0.50f, 0.80f, 0.20f, 1, true  },
+        /* Stutter        */ { 0, 2, 0.50f, 0.55f, 0.50f, 0.35f, 2, true  },
+        /* DJ Spin        */ { 0, 2, 0.50f, 0.70f, 0.60f, 0.00f, 0, true  },
+        /* Freeze         */ { 1, 4, 0.60f, 0.40f, 0.90f, 0.00f, 0, true  },
+        /* Repeat         */ { 1, 4, 0.50f, 0.45f, 0.70f, 0.00f, 0, false },       // the answers lose their low end by themselves, trip by trip
+        /* Tape Stop      */ { 1, 2, 0.50f, 1.00f, 0.83f, 0.00f, 0, false },
+        /* Demon          */ { 1, 3, 0.30f, 0.30f, 0.80f, 0.00f, 0, false } };
+    type = juce::jlimit (0, (int) SogRenderer::numTypes - 1, type); const auto& m = presets[type];
+    auto set = [this] (const char* id, float v) { if (auto* q = apvts.getParameter (id)) q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+    set (kType, (float) type); set (kDir, (float) m.dir); set (kLength, (float) m.length); set (kSize, m.size); set (kTone, m.tone); set (kWidth, m.width);
+    set (kSweep, m.sweep); set (kRise, 0.0f); set (kTremDiv, (float) m.rate); set (kDrive, 0.0f); set (kLowCut, m.lowCut ? 1.0f : 0.0f); set (kNudge, 0.0f);
+}
+
 // Moves a capture that came with the project into place. Only when the buffer exists and nobody is recording.
 void SogProcessor::installPending()
 {
     if (pendingCapture.getNumSamples() < 64 || capture.getNumSamples() < 64) return;
     if (std::abs (pendingSr - sr) > 1.0) { pendingCapture.setSize (0, 0); return; }                  // other sample rate: the old capture no longer fits, capture again
-    const auto st = state.load(); if (st == State::Armed || st == State::Recording) return;
+    const auto st = state.load(); if (st == State::Armed || st == State::Recording || st == State::Holding || st == State::Tail) return;
     const int n = juce::jmin (pendingCapture.getNumSamples(), capture.getNumSamples());
     state.store (State::Empty);
     for (int ch = 0; ch < 2; ++ch) capture.copyFrom (ch, 0, pendingCapture, ch, 0, n);
@@ -272,7 +345,7 @@ juce::AudioProcessorEditor* SogProcessor::createEditor() { return new FatboardZo
 // The captured word travels with the project (16 bit), together with where it sits in the song, so Auto still works after reopening.
 void SogProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    auto tree = apvts.copyState(); tree.setProperty ("sogVersion", 4, nullptr);
+    auto tree = apvts.copyState(); tree.setProperty ("sogVersion", 5, nullptr);
     auto xml = tree.createXml(); if (xml == nullptr) return;
     const int n = capturedSamples.load();
     if (state.load() == State::Ready && n >= 64 && capture.getNumSamples() >= n)

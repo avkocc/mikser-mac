@@ -4,14 +4,20 @@
 #include <cmath>
 
 // ============================================================================
-//  Sog – the move in front of (or behind) a word        v0.4
+//  Sog – the move in front of, behind, under or instead of a word        v0.5
 //
-//  Five moves, each one render from the captured sound:
+//  Eight moves, each one render from the captured sound:
 //    Reverb   the classic: reverse → reverb → reverse again. The swell that pulls into the word.
 //    Echo     the same trick with a ping-pong echo: repeats that come closer and louder.
 //    Stutter  the first slice of the word, again and again, right up to the word.
 //    Spin     the DJ move: the record spins back into the word / winds down after it.
 //    Freeze   the vowel of the word, held as a soft pad that swells into the word (or hangs after it).
+//    Repeat   the phrase answers itself: each answer quieter, darker and further back in the room.   (after the word)
+//    Tape     tape stop: the word winds down to a standstill, the top end goes with the speed.        (instead of the word)
+//    Demon    the shadow voice: the same words an octave down, dark and close.                         (under the word)
+//
+//  New in 0.5 (Kevin: "everything sounds very hard, it takes you out of the vibe"): Repeat, Tape and Demon, and the
+//  Stutter got rounded slices, a softened source and a little room that glues the slices together.
 //
 //  New in 0.4: Soft. 0 = the old, hard-edged move. Up: consonants and clicks in the captured sound are smoothed before
 //  they reach the hall, the hall is darker, the level arrives in a rounded curve instead of a ramp that stops dead, and
@@ -53,7 +59,7 @@ struct SogParams
 
 namespace SogRenderer
 {
-    enum Type { Reverb = 0, Echo, Stutter, Spin, Freeze };
+    enum Type { Reverb = 0, Echo, Stutter, Spin, Freeze, Repeat, Tape, Demon, numTypes };
     enum Dir  { Before = 0, After };     // Before: the clip ENDS on the word (riser). After: it STARTS on the word (throw).
 
     // TUNE
@@ -70,6 +76,13 @@ namespace SogRenderer
     static constexpr float softEndMs = 85.0f;        // Soft 100 %: the clip fades over this long just before the word
     static constexpr float softDarken = 0.55f;       // Soft 100 %: the hall's top end comes down by this share
     static constexpr float hallModSamples = 5.0f;    // how far the hall's delays wander (kills the metallic ring)
+    static constexpr float repeatFarStart = 0.2f;    // Repeat: share of the first answer that goes into the room ...
+    static constexpr float repeatFarStep = 0.17f;    // ... and how much more with every answer (up to 85 %)
+    static constexpr float repeatRoomGain = 2.4f;    // level of the room against the direct answers
+    static constexpr float repeatMakeUp = 1.3f;      // so the first answer sits about 6 dB under the phrase
+    static constexpr float tapeLowHz = 250.0f;       // Tape: where the top end has arrived when the tape stands still
+    static constexpr float demonWindowMs = 85.0f;    // Demon: length of one reading window
+    static constexpr float demonSemis = -12.0f, demonSpreadCents = 7.0f;
 
     inline double lengthSeconds (const SogParams& p) { return (double) p.bars * 4.0 * 60.0 / juce::jlimit (40.0, 300.0, p.bpm); }
     inline double beatSamples (const SogParams& p, double sr) { return 60.0 / juce::jlimit (40.0, 300.0, p.bpm) * sr; }
@@ -80,7 +93,10 @@ namespace SogRenderer
         return juce::jmax (32, (int) std::round (beatSamples (p, sr) * (d == 1 ? 0.5 : d == 2 ? 0.25 : 0.125)));
     }
     /** True when the clip is meant to replace the word instead of sitting next to it. */
-    inline bool replacesWord (const SogParams& p) { return p.type == Spin && p.dir == After; }
+    inline bool replacesWord (const SogParams& p) { return p.type == Tape || (p.type == Spin && p.dir == After); }
+    /** True when the clip always starts with the word, whatever Direction says. */
+    inline bool alwaysAfter (int type) { return type == Repeat || type == Tape || type == Demon; }
+    inline float smooth01 (float t) { t = juce::jlimit (0.0f, 1.0f, t); return t * t * (3.0f - 2.0f * t); }
 
     namespace detail
     {
@@ -214,8 +230,8 @@ namespace SogRenderer
         const int fullLen = source.getNumSamples();
         const int srcLen = juce::jmin (fullLen, (int) (sourceSeconds * sr));
         if (srcLen < 32) return out;
-        const bool before = p.dir != After;
-        const int type = juce::jlimit (0, 4, p.type);
+        const int type = juce::jlimit (0, (int) numTypes - 1, p.type);
+        const bool before = p.dir != After && ! alwaysAfter (type);
         auto src = [&] (int ch) { return source.getReadPointer (juce::jmin (ch, source.getNumChannels() - 1)); };
 
         // ---- 1. the body of the clip ----
@@ -269,24 +285,97 @@ namespace SogRenderer
             // the first slice of the sound, again and again. Before: the last repeat ends on the word.
             // After: the first repeat starts one slice after the word began (the word itself is slice 0).
             const int d = rateSamples (p, sr, 2), slice = juce::jmin (d, fullLen);
-            const int gate = juce::jmax (16, (int) ((float) slice * stutterGate)), fin = juce::jmin (gate / 3, (int) ((0.003 + 0.012 * p.soft) * sr)), fout = juce::jmax (1, (int) ((float) gate * (0.2f + 0.2f * p.soft)));
+            const int gate = juce::jmax (16, (int) ((float) slice * stutterGate)), fin = juce::jmax (8, juce::jmin (gate / 3, (int) ((0.004 + 0.016 * p.soft) * sr))), fout = juce::jmax (8, (int) ((float) gate * (0.25f + 0.25f * p.soft)));
+            juce::AudioBuffer<float> first (2, gate); for (int ch = 0; ch < 2; ++ch) first.copyFrom (ch, 0, src (ch), juce::jmin (gate, fullLen));
+            detail::soften (first, sr, p.soft);                                              // the consonant at the front would hammer on every repeat
             for (int k = 1; k < 4096; ++k)
             {
                 const int start = before ? outLen - k * d : k * d;
                 if (start + gate <= 0 || start >= outLen) break;
                 for (int ch = 0; ch < 2; ++ch)
                 {
-                    const float* s = src (ch); float* o = out.getWritePointer (ch);
+                    const float* s = first.getReadPointer (ch); float* o = out.getWritePointer (ch);
                     for (int i = 0; i < gate; ++i)
                     {
                         const int t = start + i; if (t < 0 || t >= outLen) continue;
-                        float g = 1.0f;
-                        if (i < fin) g = (float) i / (float) fin;
-                        if (i >= gate - fout) g *= (float) (gate - 1 - i) / (float) fout;
-                        o[t] = s[i] * g;
+                        o[t] = s[i] * smooth01 ((float) i / (float) fin) * smooth01 ((float) (gate - 1 - i) / (float) fout);
                     }
                 }
             }
+            detail::reverbWet (out, sr, p, 0.10f + 0.22f * p.soft);                          // a little room between the slices, so they read as one gesture
+        }
+        else if (type == Repeat)
+        {
+            // The phrase answers itself. The answers come on the beat grid, as far apart as the phrase is long, so they never talk over each other.
+            // Every answer has been round the tape once more (darker, thinner), is quieter, and more of it comes from the room than from the front.
+            const double beat = beatSamples (p, sr); double every = beat; while (every < (double) fullLen * 0.9 && every < beat * 8.0) every *= 2.0;
+            const int d = (int) std::round (every), sLen = juce::jmin (fullLen, d + (int) (0.25 * sr));
+            juce::AudioBuffer<float> cur (2, sLen); for (int ch = 0; ch < 2; ++ch) cur.copyFrom (ch, 0, src (ch), sLen);
+            detail::soften (cur, sr, 0.4f + 0.6f * p.soft);
+            const int fin = juce::jmin (sLen / 4, (int) (0.012 * sr)), fout = juce::jmin (sLen / 3, (int) (0.08 * sr));
+            for (int ch = 0; ch < 2; ++ch) { float* c = cur.getWritePointer (ch); for (int i = 0; i < sLen; ++i) c[i] *= smooth01 ((float) i / (float) juce::jmax (1, fin)) * smooth01 ((float) (sLen - 1 - i) / (float) juce::jmax (1, fout)); }
+            juce::AudioBuffer<float> room (2, outLen); room.clear();
+            const float fall = 0.60f + 0.25f * p.size;                                                       // each answer against the one before: -4.4 ... -1.4 dB (it also gets darker and moves into the room, so it falls back faster than that)
+            const float aLp = 1.0f - std::exp (-6.2831853f * (2500.0f * std::pow (3.0f, p.tone)) / (float) sr), aHp = 1.0f - std::exp (-6.2831853f * 120.0f / (float) sr);
+            float g = 1.0f;
+            for (int k = 1; (juce::int64) k * d < outLen && g > 0.02f; ++k)
+            {
+                g *= fall;
+                for (int ch = 0; ch < 2; ++ch) { float* c = cur.getWritePointer (ch); float lp = 0.0f, hp = 0.0f; for (int i = 0; i < sLen; ++i) { lp += (c[i] - lp) * aLp; hp += (lp - hp) * aHp; c[i] = lp - hp; } }
+                const float far = juce::jmin (0.85f, repeatFarStart + repeatFarStep * (float) (k - 1)), lean = 0.5f * juce::jlimit (0.0f, 1.0f, p.width);
+                const float gl = (k & 1) ? 1.0f : 1.0f - lean, gr = (k & 1) ? 1.0f - lean : 1.0f;      // answers lean left, right, left ...
+                const float* c0 = cur.getReadPointer (0); const float* c1 = cur.getReadPointer (1);
+                for (int i = 0; i < sLen; ++i)
+                {
+                    const int t = k * d + i; if (t >= outLen) break;
+                    out.getWritePointer (0)[t] += c0[i] * g * (1.0f - far) * gl; out.getWritePointer (1)[t] += c1[i] * g * (1.0f - far) * gr;
+                    room.getWritePointer (0)[t] += c0[i] * g * far;               room.getWritePointer (1)[t] += c1[i] * g * far;
+                }
+            }
+            detail::hall (room, sr, juce::jmax (1.2f, (float) lengthSeconds (p) * 0.6f), p.tone * (1.0f - softDarken * p.soft), p.size);
+            for (int ch = 0; ch < 2; ++ch) out.addFrom (ch, 0, room, ch, 0, outLen, repeatRoomGain);
+        }
+        else if (type == Tape)
+        {
+            // Tape stop. The word starts at normal speed and winds down to a standstill; the top end goes with the speed, as on a real machine,
+            // so the stop gets dark and soft instead of grinding. Stands in for the word.
+            const double c = 2.0 - 1.5 * (double) p.size;                                        // small = long, lazy stop
+            const float top = juce::jmin (16000.0f, (float) sr * 0.45f);
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float* s = src (ch); float* o = out.getWritePointer (ch); float l1 = 0.0f, l2 = 0.0f;
+                for (int i = 0; i < outLen; ++i)
+                {
+                    const double x = (double) i / (double) (outLen - 1), pos = (double) outLen * (1.0 - std::pow (1.0 - x, c + 1.0)) / (c + 1.0);
+                    const float speed = (float) std::pow (1.0 - x, c), a = 1.0f - std::exp (-6.2831853f * (tapeLowHz + (top - tapeLowHz) * std::pow (speed, 1.2f)) / (float) sr);
+                    l1 += (detail::readLin (s, fullLen, pos) - l1) * a; l2 += (l1 - l2) * a; o[i] = l2;
+                }
+            }
+        }
+        else if (type == Demon)
+        {
+            // The shadow voice. Two windows read the sound at half speed and hand over to each other under a rounded curve, so there is no seam;
+            // two such voices a few cents apart, one leaning left and one right, make it wide and calm instead of robotic. Sits under the word.
+            const int n = juce::jmin (outLen, fullLen + (int) (0.1 * sr)); const double win = demonWindowMs * 0.001 * sr;
+            for (int v = 0; v < 2; ++v)
+            {
+                const double ratio = std::pow (2.0, ((double) demonSemis + (v == 0 ? -1.0 : 1.0) * demonSpreadCents * 0.01) / 12.0), inc = (1.0 - ratio) / win;
+                double ph = v == 0 ? 0.0 : 0.25;
+                const float lean = 0.6f * juce::jlimit (0.0f, 1.0f, p.width), gl = v == 0 ? 1.0f : 1.0f - lean, gr = v == 0 ? 1.0f - lean : 1.0f;
+                for (int i = 0; i < n; ++i)
+                {
+                    float y[2] = { 0.0f, 0.0f };
+                    for (int tap = 0; tap < 2; ++tap)
+                    {
+                        double q = ph + 0.5 * tap; q -= std::floor (q);
+                        const float w = 0.5f - 0.5f * std::cos (6.2831853f * (float) q);
+                        for (int ch = 0; ch < 2; ++ch) y[ch] += w * detail::readLin (src (ch), fullLen, (double) i - q * win);
+                    }
+                    out.getWritePointer (0)[i] += 0.6f * y[0] * gl; out.getWritePointer (1)[i] += 0.6f * y[1] * gr;
+                    ph += inc; if (ph >= 1.0) ph -= 1.0;
+                }
+            }
+            detail::reverbWet (out, sr, p, 0.08f + 0.14f * p.soft);
         }
         else
         {
@@ -416,14 +505,14 @@ namespace SogRenderer
         else
         {
             // After: starts with the word, has to be gone when the clip ends
-            const int inFade = juce::jmin (outLen / 8, (int) ((0.003 + 0.045 * p.soft) * sr)), endFade = juce::jmax (1, (int) ((float) outLen * (0.2f + 0.25f * p.soft)));
+            const int inFade = juce::jmin (outLen / 8, (int) ((replacesWord (p) ? 0.002 : 0.003 + 0.045 * p.soft) * sr)), endFade = juce::jmax (1, (int) ((float) outLen * (0.2f + 0.25f * p.soft)));
             const float fall = type == Stutter ? steepBase * 0.6f : type == Freeze ? steepBase * 0.5f : 0.0f;
             for (int i = 0; i < outLen; ++i)
             {
                 const float x = (float) i / (float) (outLen - 1);
                 float g = std::exp (-fall * x);
                 if (i < inFade) g *= (float) i / (float) inFade;
-                if (i >= outLen - endFade) g *= (float) (outLen - 1 - i) / (float) endFade;
+                if (i >= outLen - endFade) g *= smooth01 ((float) (outLen - 1 - i) / (float) endFade);
                 if (tremLen > 0.0)
                 {
                     const double ph = std::fmod ((double) i, tremLen) / tremLen;                              // counted from the word
@@ -434,9 +523,11 @@ namespace SogRenderer
             }
         }
 
-        // ---- 5. level: the peak lands where Level says ----
+        // ---- 5. level: the peak lands where Level says. A clip that stands in for the word, sits under it or answers it keeps the word's own level
+        //      (Level 70 % = exactly as loud as it was captured), so it fits without touching anything.
         const float peak = juce::jmax (out.getMagnitude (0, 0, outLen), out.getMagnitude (1, 0, outLen));
-        if (peak > 1.0e-6f) out.applyGain (peakAtFull * juce::jlimit (0.0f, 1.0f, p.level) / peak);
+        if (replacesWord (p) || type == Demon || type == Repeat) out.applyGain (juce::jlimit (0.0f, 1.0f, p.level) / 0.7f * (type == Repeat ? repeatMakeUp : 1.0f));
+        else if (peak > 1.0e-6f) out.applyGain (peakAtFull * juce::jlimit (0.0f, 1.0f, p.level) / peak);
         return out;
     }
 }

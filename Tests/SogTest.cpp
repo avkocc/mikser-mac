@@ -211,6 +211,77 @@ int main()
         for (int type = 0; type < 5; ++type) for (int dir = 0; dir < 2; ++dir)
         { SogParams p; p.bpm = 140.0; p.bars = 0.5f; p.type = type; p.dir = dir; p.soft = 1.0f; const auto o = SogRenderer::render (hard, sr, p); bool fin = true; for (int i = 0; i < o.getNumSamples(); ++i) fin = fin && std::isfinite (o.getSample (0, i)); if (! fin || o.getMagnitude (0, o.getNumSamples()) < 0.05f) { ++fails; std::printf ("  FAIL: Soft 100 %% breaks move %d dir %d\n", type, dir); } }
     }
+    // ---------------------------------------------------------------- 0.5: Repeat, Tape, Demon and the rounded Stutter
+    {
+        std::printf ("\n-- 0.5: the soft moves --\n");
+        auto check = [&] (bool ok, const char* what) { std::printf ("  [%s] %s\n", ok ? "ok" : "FAIL", what); if (! ok) ++fails; };
+        const double bpm = 140.0, beat = sr * 60.0 / bpm;
+        auto jump = [] (const juce::AudioBuffer<float>& b, int from, int to) { float pk = 1.0e-9f, j = 0.0f; for (int i = juce::jmax (1, from); i < juce::jmin (to, b.getNumSamples()); ++i) { pk = juce::jmax (pk, std::abs (b.getSample (0, i))); j = juce::jmax (j, std::abs (b.getSample (0, i) - b.getSample (0, i - 1))); } return j / pk; };
+        auto band = [] (const juce::AudioBuffer<float>& b, int from, int to, float lo, float hi)
+        { using C = juce::dsp::IIR::Coefficients<float>; juce::dsp::IIR::Filter<float> h1, h2, l1, l2; h1.coefficients = h2.coefficients = C::makeHighPass (sr, lo, 0.707f); l1.coefficients = l2.coefficients = C::makeLowPass (sr, hi, 0.707f);
+          double e = 0; for (int i = 0; i < juce::jmin (to, b.getNumSamples()); ++i) { const float y = l2.processSample (l1.processSample (h2.processSample (h1.processSample (b.getSample (0, i))))); if (i >= from) e += (double) y * y; } return 10.0f * (float) std::log10 (e / juce::jmax (1, to - from) + 1e-12); };
+        auto finite = [] (const juce::AudioBuffer<float>& b) { for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < b.getNumSamples(); ++i) if (! std::isfinite (b.getSample (ch, i))) return false; return true; };
+        // a short phrase: three syllables with hard fronts (a click of noise, then a buzz), 0.55 s
+        juce::AudioBuffer<float> phrase (2, (int) (sr * 0.55)); phrase.clear(); { juce::Random r2 (3); double q = 0;
+            for (int syl = 0; syl < 3; ++syl) { const int at = (int) (syl * 0.18 * sr), len = (int) (0.15 * sr); const float f0 = 130.0f + 25.0f * (float) syl;
+                for (int i = 0; i < len; ++i) { q += f0 / sr; float v = 0; for (int h = 1; h < 12; ++h) v += (float) std::sin (6.283185307 * q * h) / (float) h; const float env = std::exp (-(float) i / (float) (0.09 * sr));
+                    const float click = i < 96 ? (r2.nextFloat() * 2 - 1) * 0.9f : 0.0f; const float y = (v * 0.35f + click) * env; phrase.setSample (0, at + i, y); phrase.setSample (1, at + i, y); } } }
+        juce::AudioBuffer<float> tone (2, (int) (sr * 1.2)); for (int i = 0; i < tone.getNumSamples(); ++i) { const float v = 0.5f * (float) std::sin (6.283185307 * 400.0 * i / sr); tone.setSample (0, i, v); tone.setSample (1, i, v); }
+
+        {   // Repeat: answers on the beat, each one quieter and darker, nothing before the first one, gone at the end
+            SogParams p; p.bpm = bpm; p.type = SogRenderer::Repeat; p.dir = SogRenderer::After; p.bars = 2.0f; p.tone = 0.45f; p.width = 0.7f; p.soft = 0.6f; p.lowCut = false;
+            const auto o = SogRenderer::render (phrase, sr, p); const int n = o.getNumSamples(), d = (int) std::round (2.0 * beat), sl = phrase.getNumSamples();      // the phrase is 1.3 beats long: the answers come every 2 beats
+            float lvl[5] = {}, bright[5] = {}; for (int k = 1; k <= 3; ++k) { lvl[k] = rmsDb (o, k * d, k * d + sl); bright[k] = band (o, k * d, k * d + sl, 3000.0f, 9000.0f) - band (o, k * d, k * d + sl, 200.0f, 1200.0f); }
+            std::printf ("Repeat: answers at %.1f / %.1f / %.1f dB, top end against body %.1f / %.1f / %.1f dB, before the first answer %.1f dB, last 20 ms %.1f dB\n",
+                         lvl[1], lvl[2], lvl[3], bright[1], bright[2], bright[3], rmsDb (o, 0, d * 9 / 10), rmsDb (o, n - 960, n));
+            check (n == (int) std::round (2 * 4 * beat) && finite (o), "exactly two bars long, finite");
+            check (lvl[2] < lvl[1] - 2.0f && lvl[3] < lvl[2] - 2.0f, "every answer is quieter than the one before");
+            check (bright[3] < bright[1] - 3.0f, "and darker");
+            check (rmsDb (o, 0, d * 9 / 10) < -80.0f, "silent until the first answer: it does not talk over the word");
+            check (rmsDb (o, n - 960, n) < lvl[1] - 30.0f, "gone when the clip ends");
+            std::printf ("  the phrase itself: %.1f dB\n", rmsDb (phrase, 0, sl));
+            check (lvl[1] < rmsDb (phrase, 0, sl) - 3.0f && lvl[1] > rmsDb (phrase, 0, sl) - 14.0f, "the first answer sits clearly under the phrase, whatever its level was");
+            SogParams hard = p; hard.soft = 0.0f; const auto oh = SogRenderer::render (phrase, sr, hard);
+            std::printf ("  largest jump from one sample to the next, against the peak: Soft 60 %% %.3f, Soft 0 %% %.3f, the phrase itself %.3f\n", jump (o, 0, n), jump (oh, 0, n), jump (phrase, 0, sl));
+            check (jump (o, 0, n) < 0.35f * jump (phrase, 0, sl), "the hard fronts of the syllables are rounded off in the answers");
+        }
+        {   // Tape: starts as the word, pitch falls, silent at the end, as loud as it was caught
+            SogParams p; p.bpm = bpm; p.type = SogRenderer::Tape; p.bars = 0.5f; p.tone = 1.0f; p.width = 0.83f; p.lowCut = false; p.level = 0.7f;
+            const auto o = SogRenderer::render (tone, sr, p); const int n = o.getNumSamples();
+            auto hz = [&] (int a, int z) { int c = 0; double f = -1, l = -1; for (int i = a + 1; i < z; ++i) if (o.getSample (0, i - 1) < 0 && o.getSample (0, i) >= 0) { if (f < 0) f = i; l = i; ++c; } return c > 1 ? (c - 1) * sr / (l - f) : 0.0; };
+            const double f1 = hz (n / 50, n / 10), f2 = hz (n * 4 / 10, n * 5 / 10), f3 = hz (n * 7 / 10, n * 8 / 10);
+            std::printf ("Tape (400 Hz tone): %.0f Hz at the start, %.0f Hz at 45 %%, %.0f Hz at 75 %%; level at the start %.1f dB (the tone: %.1f dB), last 5 %% %.1f dB\n", f1, f2, f3, rmsDb (o, 480, 2400), rmsDb (tone, 480, 2400), rmsDb (o, n * 95 / 100, n));
+            check (f1 > 370 && f2 < f1 - 60 && f3 < f2 - 60, "the pitch falls all the way");
+            check (std::abs (rmsDb (o, 480, 2400) - rmsDb (tone, 480, 2400)) < 1.0f, "it starts exactly as loud as the word was");
+            check (rmsDb (o, n * 95 / 100, n) < -55.0f && finite (o), "silent at the end");
+            check (SogRenderer::replacesWord (p), "it is marked as standing in for the word");
+        }
+        {   // Demon: an octave down, under the word
+            SogParams p; p.bpm = bpm; p.type = SogRenderer::Demon; p.bars = 1.0f; p.tone = 0.3f; p.width = 0.8f; p.lowCut = false; p.size = 0.3f;
+            const auto o = SogRenderer::render (tone, sr, p); const int a = (int) (0.2 * sr), z = (int) (1.0 * sr);
+            const float low = band (o, a, z, 170.0f, 235.0f), orig = band (o, a, z, 370.0f, 430.0f);
+            std::printf ("Demon (400 Hz tone): around 200 Hz %.1f dB, around 400 Hz %.1f dB, level %.1f dB (the tone %.1f dB), jump at the very start %.4f\n", low, orig, rmsDb (o, a, z), rmsDb (tone, a, z), jump (o, 0, 2400));
+            check (low > orig + 15.0f, "the voice sits an octave lower, the original pitch is not in it");
+            check (std::abs (rmsDb (o, a, z) - rmsDb (tone, a, z)) < 7.0f && finite (o), "about as loud as the word");
+            check (std::abs (o.getSample (0, 0)) < 0.01f, "it fades in under the word");
+        }
+        {   // Stutter: rounded slices
+            SogParams p; p.bpm = bpm; p.type = SogRenderer::Stutter; p.dir = SogRenderer::Before; p.bars = 0.5f; p.tremDiv = 2; p.tone = 0.55f; p.sweep = 0.35f;
+            p.soft = 1.0f; const auto soft = SogRenderer::render (phrase, sr, p); p.soft = 0.0f; const auto hard = SogRenderer::render (phrase, sr, p); const int n = soft.getNumSamples();
+            std::printf ("Stutter: largest jump against the peak: Soft 100 %% %.3f, Soft 0 %% %.3f; rise over the clip %.1f dB\n", jump (soft, 0, n), jump (hard, 0, n), rmsDb (soft, n * 3 / 4, n) - rmsDb (soft, 0, n / 4));
+            check (jump (soft, 0, n) < 0.5f * jump (hard, 0, n) && finite (soft), "Soft takes the hammering out of the slices");
+            check (rmsDb (soft, n * 3 / 4, n) > rmsDb (soft, 0, n / 4) + 6.0f, "it grows into the word");
+        }
+        // every move with every length: finite, right length, no clip above -1 dB unless it stands in for the word
+        bool allOk = true;
+        for (int t = 0; t < SogRenderer::numTypes; ++t) for (float bars : { 0.125f, 0.5f, 2.0f, 4.0f }) for (int dirN = 0; dirN < 2; ++dirN)
+        {
+            SogParams p; p.bpm = 97.0; p.type = t; p.dir = dirN; p.bars = bars; const auto o = SogRenderer::render (phrase, sr, p);
+            allOk &= finite (o) && o.getNumSamples() == juce::jmax (64, (int) std::round (bars * 4 * 60.0 / 97.0 * sr)) && (SogRenderer::replacesWord (p) || t == SogRenderer::Demon || o.getMagnitude (0, o.getNumSamples()) <= 0.9f);
+        }
+        check (allOk, "all eight moves, four lengths, both directions: finite, right length, peak in place");
+    }
+
     std::printf (fails == 0 ? "\nALL OK\n" : "\n%d FAILED\n", fails);
     return fails;
 }

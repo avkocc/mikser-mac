@@ -58,7 +58,8 @@ $SUDO mkdir -p "$VST3_DIR" "$AU_DIR"
 # older names of the same plugins (Fatboard, then FB …): remove so nothing shows up twice
 for o in "Scrub" "Scrub Pro" "Harun" "Smash" "Sog" "Samt" "Funke" "Dig" "Tap" "Platz" "Biss" "Echo" "Zwilling" "Glut" "Ton" \
          "FB Clean" "FB Clean Pro" "FB Stack" "FB Drum Bus" "FB Swell" "FB Smooth Comp" "FB Ideas" "FB Sampler" "FB Finger Drums" \
-         "FB Duck" "FB Fast Comp" "FB Delay" "FB Double" "FB Drive" "FB Tune" "FB De-Ess" "FB Reverb" "FB Limit" "FB One-Shot"; do
+         "FB Duck" "FB Fast Comp" "FB Delay" "FB Double" "FB Drive" "FB Tune" "FB De-Ess" "FB Reverb" "FB Limit" "FB One-Shot" \
+         "Mikser Paint"; do          # Paint went into Swell in 0.19
   $SUDO rm -rf "$VST3_DIR/$o.vst3" "$AU_DIR/$o.component"
 done
 

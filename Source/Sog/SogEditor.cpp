@@ -54,7 +54,42 @@ void SwellView::mouseDrag (const juce::MouseEvent& e)
     if (dragStarted || peaks.empty() || ! makeFile || e.getDistanceFromDragStart() < 8) return;
     dragStarted = true;
     const auto f = makeFile();
-    if (f.existsAsFile()) juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this);
+    if (f.existsAsFile() && juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this) && onDragged) onDragged();
+}
+
+// ---------------------------------------------------------------- the pads
+static const juce::Colour swellAmber { 0xFFFFB02E }, swellSky { 0xFF5AA9FF };
+void HoldPad::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat(); const auto accent = FatboardLookAndFeel::accentOf (*this);
+    FatboardLookAndFeel::drawInlay (g, r, 14.0f);
+    const auto face = r.reduced (5.0f);
+    g.setColour (accent.withAlpha (holding ? 0.92f : 0.16f)); g.fillRoundedRectangle (face, 10.0f);
+    g.setColour (accent.withAlpha (holding ? 1.0f : 0.6f)); g.drawRoundedRectangle (face.reduced (0.75f), 10.0f, 1.5f);
+    auto in = face.reduced (14.0f, 12.0f);
+    // what is coming in right now, so it is plain that there is something to catch
+    auto bar = in.removeFromBottom (5.0f); g.setColour ((holding ? black : bone).withAlpha (0.25f)); g.fillRoundedRectangle (bar, 2.5f);
+    g.setColour (holding ? black : accent); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, level * 1.5f)), 2.5f);
+    in.removeFromBottom (8.0f);
+    const auto text = holding ? black : bone;
+    g.setColour (text); g.setFont (FatboardLookAndFeel::display (26.0f));
+    g.drawText (holding ? "CATCHING" : "HOLD", in.removeFromTop (in.getHeight() * 0.5f), juce::Justification::centredBottom, false);
+    g.setFont (FatboardLookAndFeel::body (12.5f)); g.setColour (text.withAlpha (0.85f));
+    g.drawFittedText (holding ? "let go when the part is over"
+                      : has ? "to catch another part\ngot " + juce::String (seconds, 1) + " s"
+                            : "while the word or the phrase plays", in.toNearestInt(), juce::Justification::centredTop, 2);
+}
+
+void MovePad::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat();
+    FatboardLookAndFeel::drawInlay (g, r, 11.0f);
+    const auto face = r.reduced (4.0f);
+    g.setColour (colour.withAlpha (chosen ? 0.92f : 0.13f)); g.fillRoundedRectangle (face, 8.0f);
+    g.setColour (colour.withAlpha (chosen ? 1.0f : 0.55f)); g.drawRoundedRectangle (face.reduced (0.75f), 8.0f, 1.5f);
+    auto in = face.reduced (8.0f, 7.0f); const auto text = chosen ? black : bone;
+    g.setColour (text); g.setFont (FatboardLookAndFeel::display (15.5f)); g.drawText (name, in.removeFromTop (in.getHeight() * 0.58f), juce::Justification::centredBottom, false);
+    g.setColour (text.withAlpha (0.7f)); g.setFont (FatboardLookAndFeel::body (11.0f)); g.drawText (where, in, juce::Justification::centredTop, false);
 }
 
 // ---------------------------------------------------------------- SogEditor
@@ -63,80 +98,77 @@ SogEditor::SogEditor (SogProcessor& p) : AudioProcessorEditor (&p), proc (p)
     setLookAndFeel (&lnf);
     addChildComponent (licenseBar); licenseBar.setVisible (proc.license.isEnabled());
     header.power.setVisible (false);                 // the track always passes through
-    for (auto* c : std::initializer_list<juce::Component*> { &header, &view, &captureButton, &previewButton, &autoButton, &lowCutButton, &sizeKnob, &toneKnob, &widthKnob, &tremKnob, &driveKnob, &levelKnob, &sweepKnob, &riseKnob, &nudgeKnob, &softKnob, &footer })
-        addAndMakeVisible (c);
-    length  = std::make_unique<PillGroup> (*proc.apvts.getParameter (SogProcessor::kLength), "Length in bars");
-    tremDiv = std::make_unique<PillGroup> (*proc.apvts.getParameter (SogProcessor::kTremDiv), "Rate");
-    type    = std::make_unique<PillGroup> (*proc.apvts.getParameter (SogProcessor::kType), "Move");
-    dir     = std::make_unique<PillGroup> (*proc.apvts.getParameter (SogProcessor::kDir), "Where");
-    for (auto* g : { type.get(), dir.get(), length.get(), tremDiv.get() }) addAndMakeVisible (*g);
+    for (auto* c : std::initializer_list<juce::Component*> { &header, &holdPad, &view, &previewButton, &autoButton, &softKnob, &levelKnob, &footer }) addAndMakeVisible (c);
 
-    sizeAtt  = std::make_unique<SliderAtt> (proc.apvts, SogProcessor::kSize, sizeKnob.slider);
-    toneAtt  = std::make_unique<SliderAtt> (proc.apvts, SogProcessor::kTone, toneKnob.slider);
-    widthAtt = std::make_unique<SliderAtt> (proc.apvts, SogProcessor::kWidth, widthKnob.slider);
-    tremAtt  = std::make_unique<SliderAtt> (proc.apvts, SogProcessor::kTremolo, tremKnob.slider);
-    driveAtt = std::make_unique<SliderAtt> (proc.apvts, SogProcessor::kDrive, driveKnob.slider);
-    levelAtt = std::make_unique<SliderAtt> (proc.apvts, SogProcessor::kLevel, levelKnob.slider);
-    sweepAtt = std::make_unique<SliderAtt> (proc.apvts, SogProcessor::kSweep, sweepKnob.slider);
-    riseAtt  = std::make_unique<SliderAtt> (proc.apvts, SogProcessor::kRise, riseKnob.slider);
-    nudgeAtt = std::make_unique<SliderAtt> (proc.apvts, SogProcessor::kNudge, nudgeKnob.slider);
-    softAtt  = std::make_unique<SliderAtt> (proc.apvts, SogProcessor::kSoft, softKnob.slider); softKnob.slider.setDoubleClickReturnValue (true, 0.6);
-    sweepKnob.slider.setDoubleClickReturnValue (true, 0.0); riseKnob.slider.setDoubleClickReturnValue (true, 0.0); nudgeKnob.slider.setDoubleClickReturnValue (true, 0.0);
-    autoButton.setClickingTogglesState (true);
-    autoButton.setTooltip ("Sog plays the clip itself at the spot in the song where the word was captured. No dragging.");
-    autoAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, SogProcessor::kAuto, autoButton);
-    lowCutButton.setClickingTogglesState (true);
-    lowCutAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, SogProcessor::kLowCut, lowCutButton);
-
-    captureButton.onClick = [this]
+    // the moves, in the order they are most likely wanted
+    struct Move { int type; const char* name; const char* where; juce::Colour colour; const char* tip; };
+    const Move moves[8] = {
+        { SogRenderer::Repeat,  "Repeat",         "after the word",      swellAmber,   "The phrase answers itself: every answer quieter, darker and further back in the room" },
+        { SogRenderer::Reverb,  "Reverse Reverb", "into the word",       mint,    "The swell that pulls into the word" },
+        { SogRenderer::Echo,    "Reverse Delay",  "into the word",       swellSky,     "Echoes that come closer and louder until the word lands" },
+        { SogRenderer::Stutter, "Stutter",        "into the word",       yellow,  "The start of the word, again and again, rounded and growing into the word" },
+        { SogRenderer::Tape,    "Tape Stop",      "instead of the word", ember,   "The word winds down to a standstill and gets dark as it slows" },
+        { SogRenderer::Spin,    "DJ Spin",        "into the word",       magenta, "The record is spun back and lands on the word" },
+        { SogRenderer::Demon,   "Demon",          "under the word",      violet,  "The same words an octave down, dark and wide, as a shadow under the voice" },
+        { SogRenderer::Freeze,  "Freeze",         "after the word",      ice,     "The vowel of the word, held as a soft pad that hangs in the air" } };
+    for (int i = 0; i < 8; ++i)
     {
-        const auto s = proc.getState();
-        if (s == SogProcessor::State::Armed || s == SogProcessor::State::Recording) proc.cancel(); else proc.arm();
-    };
+        auto* pad = pads.add (new MovePad (moves[i].name, moves[i].where, moves[i].colour)); padType[(size_t) i] = moves[i].type; pad->setTooltip (moves[i].tip);
+        pad->onClick = [this, type = moves[i].type] { proc.applyMove (type); listenNext = true; };
+        addAndMakeVisible (pad);
+    }
+    length = std::make_unique<PillGroup> (*proc.apvts.getParameter (SogProcessor::kLength), "Length in bars"); addAndMakeVisible (*length);
+    softAtt  = std::make_unique<SliderAtt> (proc.apvts, SogProcessor::kSoft, softKnob.slider);   softKnob.slider.setDoubleClickReturnValue (true, 0.6);
+    levelAtt = std::make_unique<SliderAtt> (proc.apvts, SogProcessor::kLevel, levelKnob.slider); levelKnob.slider.setDoubleClickReturnValue (true, 0.7);
+    autoButton.setClickingTogglesState (true);
+    autoButton.setTooltip ("Swell plays the clip itself at the spot in the song where it was caught. No dragging.");
+    autoAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, SogProcessor::kAuto, autoButton);
+    previewButton.setTooltip ("Plays the clip together with the caught part, right now");
     previewButton.onClick = [this] { proc.preview(); };
+    holdPad.setTooltip ("Hold this down while the word or the phrase plays. Let go when it is over.");
+    holdPad.onHold = [this] (bool down) { if (down) { proc.holdDown(); listenNext = true; } else proc.holdUp(); };
     view.makeFile = [this] { return proc.writeWav(); };
+    view.onDragged = [this]
+    {
+        if (proc.apvts.getRawParameterValue (SogProcessor::kAuto)->load() < 0.5f) return;
+        proc.setAuto (false); note = "It is in your playlist now. Auto is off, so it does not play twice."; noteUntil = juce::Time::getMillisecondCounter() + 9000u;
+    };
 
-    setSize (720, 880);
+    setSize (760, 644);
     startTimerHz (20);
     timerCallback();
 }
 
-SogEditor::~SogEditor() { setLookAndFeel (nullptr); }
+SogEditor::~SogEditor() { proc.holdUp(); setLookAndFeel (nullptr); }
 
 void SogEditor::timerCallback()
 {
-    const auto s = proc.getState();
-    if (proc.getRenderCount() != shownRender && s == SogProcessor::State::Ready) { shownRender = proc.getRenderCount(); view.setSwell (proc.getSwell(), proc.isAfter()); }
-    if (s != SogProcessor::State::Ready && shownState == SogProcessor::State::Ready) view.setSwell ({});
-    shownState = s;
-    juce::String status;
-    switch (s)
+    const auto s = proc.getState(); const bool ready = s == SogProcessor::State::Ready;
+    if (proc.getRenderCount() != shownRender && ready)
     {
-        case SogProcessor::State::Empty:     status = "Press Capture, then play the word or the hit."; break;
-        case SogProcessor::State::Armed:     status = "Listening. Play it now."; break;
-        case SogProcessor::State::Recording: status = "Got the start, still recording..."; break;
-        case SogProcessor::State::Ready:
-        {
-            const bool autoOn = proc.apvts.getRawParameterValue (SogProcessor::kAuto)->load() > 0.5f;
-            const juce::String bpmText = juce::String (juce::roundToInt (proc.getBpm())) + " bpm";
-            if (autoOn && proc.knowsPosition())  status = (proc.isAutoPlaying() ? juce::String ("Playing it now.   ") : juce::String ("Auto: I play it myself when the song reaches the word (bar ")) + (proc.isAutoPlaying() ? juce::String() : juce::String (proc.getWordBar(), 2) + ").   ") + bpmText;
-            else if (autoOn)                     status = "Auto needs to know where the word is: press Capture again while the song is playing.";
-            else if (! proc.license.isLicensed()) status = "Demo: Preview works. Log in to drag the swell into your project.";
-            else status = juce::String (proc.replacesWord() ? "Drag this into the playlist. Put its START on the word and mute the word there.   " : proc.isAfter() ? "Drag this into the playlist. Put its START on the word.   " : "Drag this into the playlist. Put its END on the word.   ") + bpmText;
-            break;
-        }
+        shownRender = proc.getRenderCount(); view.setSwell (proc.getSwell(), proc.isAfter());
+        if (listenNext && ! proc.isSongPlaying()) proc.preview();            // the song stands still: let it be heard at once. While it runs, Auto plays it in its place.
+        listenNext = false;
     }
+    if (! ready && shownState == SogProcessor::State::Ready) view.setSwell ({});
+    shownState = s;
+    const bool autoOn = proc.apvts.getRawParameterValue (SogProcessor::kAuto)->load() > 0.5f;
+    juce::String status;
+    if (proc.isHolding())  status = "Catching. Let go when the part is over.";
+    else if (! ready)      status = "Hold the big pad while the word or the phrase plays.";
+    else if (note.isNotEmpty() && juce::Time::getMillisecondCounter() < noteUntil) status = note;
+    else if (autoOn && proc.knowsPosition()) status = proc.isAutoPlaying() ? juce::String ("Playing it now.")
+                                                     : "It plays by itself in bar " + juce::String (proc.getWordBar(), 1) + ". To keep it as audio, drag it from here into the playlist.";
+    else if (! proc.license.isLicensed())    status = "Demo: Listen works. Log in to drag the clip into your project.";
+    else status = juce::String (proc.replacesWord() ? "Drag this into the playlist. Put its START on the word and cut the word out there."
+                                : proc.isAfter() ? "Drag this into the playlist. Put its START on the word." : "Drag this into the playlist. Put its END on the word.")
+                  + (autoOn ? "  (Auto needs a catch made while the song runs.)" : "");
     view.setStatus (status, proc.getInputLevel());
-    captureButton.setButtonText (s == SogProcessor::State::Armed || s == SogProcessor::State::Recording ? "Cancel" : (s == SogProcessor::State::Ready ? "Capture again" : "Capture"));
-    captureButton.setToggleState (s == SogProcessor::State::Armed || s == SogProcessor::State::Recording, juce::dontSendNotification);
-    previewButton.setEnabled (s == SogProcessor::State::Ready);
-    const int moveNow = (int) proc.apvts.getRawParameterValue (SogProcessor::kType)->load();
-    const bool trem = proc.apvts.getRawParameterValue (SogProcessor::kTremDiv)->load() > 0.5f
-                   && (moveNow == SogRenderer::Reverb || moveNow == SogRenderer::Spin);          // Echo and Stutter use Rate as their time
-    tremKnob.setAlpha (trem ? 1.0f : 0.35f);
-    nudgeKnob.setAlpha (proc.apvts.getRawParameterValue (SogProcessor::kAuto)->load() > 0.5f ? 1.0f : 0.35f);
+    holdPad.set (proc.isHolding(), ready, proc.getInputLevel(), proc.getCaptureSeconds());
+    previewButton.setEnabled (ready);
+    const int move = proc.getMove(); for (int i = 0; i < pads.size(); ++i) pads[i]->setChosen (padType[(size_t) i] == move);
     auto txt = [this] (const char* id) { return proc.apvts.getParameter (id)->getCurrentValueAsText(); };
-    sweepKnob.setLabel ("Sweep " + txt (SogProcessor::kSweep)); riseKnob.setLabel ("Rise " + txt (SogProcessor::kRise)); nudgeKnob.setLabel ("Nudge " + txt (SogProcessor::kNudge)); softKnob.setLabel ("Soft " + txt (SogProcessor::kSoft));
+    softKnob.setLabel ("Soft " + txt (SogProcessor::kSoft)); levelKnob.setLabel ("Level " + txt (SogProcessor::kLevel));
 }
 
 void SogEditor::paint (juce::Graphics& g)
@@ -146,17 +178,17 @@ void SogEditor::paint (juce::Graphics& g)
     r.removeFromTop (56);
     r.removeFromBottom (28);
     auto claim = r.removeFromTop (74);
-    auto left = claim.removeFromLeft (claim.getWidth() / 2);
+    auto left = claim.removeFromLeft (claim.getWidth() * 2 / 5);
     g.setColour (ink);
     g.setFont (FatboardLookAndFeel::display (30.0f));
-    g.drawText ("PULLS YOU", left.removeFromTop (37), juce::Justification::centredLeft, false);
+    g.drawText ("CATCH A WORD.", left.removeFromTop (37), juce::Justification::centredLeft, false);
     g.setColour (lnf.accentInk);
-    g.drawText ("INTO THE LINE.", left, juce::Justification::centredLeft, false);
+    g.drawText ("MAKE IT MOVE.", left, juce::Justification::centredLeft, false);
     g.setColour (inkSoft);
     g.setFont (FatboardLookAndFeel::body (12.5f));
-    g.drawFittedText ("I catch your word and build the move in the song tempo: reverb swell, echo, stutter, spin or freeze. Before the word or after it. Drag it in, or switch Auto on and I place it myself.",
+    g.drawFittedText ("Let the song run and hold the pad while a word or a phrase plays. Pick what should happen to it. It plays by itself in the song, and when you like it you drag it into the playlist as audio.",
                       claim.reduced (0, 8), juce::Justification::centredLeft, 3);
-    g.drawText ("Soft rounds everything off. Sweep opens a filter into the word, Rise lifts the pitch. Nudge slides the Auto clip.", r.removeFromBottom (24), juce::Justification::centred, false);
+    g.drawText ("Soft rounds everything off. Length is how long the move lasts.", r.removeFromBottom (24), juce::Justification::centred, false);
 }
 
 void SogEditor::resized()
@@ -168,26 +200,21 @@ void SogEditor::resized()
     r.removeFromTop (74);
     r.removeFromBottom (24);
 
-    view.setBounds (r.removeFromTop (130));
-    r.removeFromTop (10);
-    auto buttons = r.removeFromTop (42);
-    captureButton.setBounds (buttons.removeFromLeft (200).reduced (0, 1)); buttons.removeFromLeft (10);
-    previewButton.setBounds (buttons.removeFromLeft (150).reduced (0, 1)); buttons.removeFromLeft (10);
-    autoButton.setBounds (buttons.removeFromLeft (110).reduced (0, 1));
-    lowCutButton.setBounds (buttons.removeFromRight (120).reduced (0, 1));
-    r.removeFromTop (10);
-    auto moves = r.removeFromTop (62);
-    type->setBounds (moves.removeFromLeft (moves.getWidth() * 7 / 10 - 6)); moves.removeFromLeft (12);
-    dir->setBounds (moves);
-    r.removeFromTop (6);
-    auto pills = r.removeFromTop (62);
-    length->setBounds (pills.removeFromLeft (pills.getWidth() * 55 / 100 - 6)); pills.removeFromLeft (12);
-    tremDiv->setBounds (pills);
-    r.removeFromTop (6);
-    // two rows: the sound of the move on top, shape and placement below
-    auto top = r.removeFromTop (r.getHeight() / 2);
-    const int w1 = top.getWidth() / 5, s1 = juce::jmin (w1, top.getHeight()) - 2;
-    for (auto* k : { &softKnob, &sizeKnob, &toneKnob, &sweepKnob, &riseKnob }) k->setBounds (top.removeFromLeft (w1).withSizeKeepingCentre (s1, s1));
-    const int w2 = r.getWidth() / 5, s2 = juce::jmin (w2, r.getHeight()) - 2;
-    for (auto* k : { &widthKnob, &tremKnob, &driveKnob, &levelKnob, &nudgeKnob }) k->setBounds (r.removeFromLeft (w2).withSizeKeepingCentre (s2, s2));
+    auto top = r.removeFromTop (150);
+    holdPad.setBounds (top.removeFromLeft (220)); top.removeFromLeft (12);
+    view.setBounds (top);
+    r.removeFromTop (12);
+    for (int row = 0; row < 2; ++row)
+    {
+        auto line = r.removeFromTop (62); const int w = line.getWidth() / 4;
+        for (int i = 0; i < 4; ++i) pads[row * 4 + i]->setBounds (line.removeFromLeft (w).reduced (3, 0));
+        r.removeFromTop (8);
+    }
+    r.removeFromTop (4);
+    auto bottom = r;
+    length->setBounds (bottom.removeFromLeft (330).withSizeKeepingCentre (330, juce::jmin (62, bottom.getHeight())));
+    autoButton.setBounds (bottom.removeFromRight (84).withSizeKeepingCentre (84, 40)); bottom.removeFromRight (8);
+    previewButton.setBounds (bottom.removeFromRight (96).withSizeKeepingCentre (96, 40));
+    const int k = juce::jmin (bottom.getWidth() / 2, bottom.getHeight());
+    softKnob.setBounds (bottom.removeFromLeft (bottom.getWidth() / 2).withSizeKeepingCentre (k, k)); levelKnob.setBounds (bottom.withSizeKeepingCentre (k, k));
 }

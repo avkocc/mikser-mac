@@ -47,7 +47,7 @@ public:
             for (int k = 0; k < 2; ++k)
             {
                 auto bar = juce::Rectangle<float> (r.getX() + (float) k * (r.getWidth() * 0.5f + 1.0f), r.getY(), r.getWidth() * 0.5f - 1.0f, r.getHeight());
-                g.setColour (juce::Colours::black.withAlpha (0.12f)); g.fillRoundedRectangle (bar, 2.0f);
+                g.setColour (FatboardColours::groove); g.fillRoundedRectangle (bar, 2.0f);
                 const auto [db, f] = fillOf (v[k]);
                 if (f > 0.01f) { g.setColour (db > -0.5f ? juce::Colour (0xFFFF4D4D) : FatboardLookAndFeel::inkFor (acc)); g.fillRoundedRectangle (bar.withTop (bar.getBottom() - bar.getHeight() * f), 2.0f); }
             }
@@ -58,7 +58,7 @@ public:
         {
             auto row = r.removeFromTop (r.getHeight() / (float) (2 - k));
             g.setColour (inkSoft); g.setFont (FatboardLookAndFeel::displayBold (8.0f)); g.drawText (names[k], row.removeFromLeft (24.0f), juce::Justification::centredLeft, false);
-            auto bar = row.withSizeKeepingCentre (row.getWidth(), 5.0f); g.setColour (juce::Colours::black.withAlpha (0.12f)); g.fillRoundedRectangle (bar, 2.5f);
+            auto bar = row.withSizeKeepingCentre (row.getWidth(), 5.0f); g.setColour (FatboardColours::groove); g.fillRoundedRectangle (bar, 2.5f);
             const auto [db, f] = fillOf (v[k]);
             if (f > 0.01f) { g.setColour (db > -0.5f ? juce::Colour (0xFFFF4D4D) : FatboardLookAndFeel::inkFor (acc)); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * f), 2.5f); }
         }
@@ -84,8 +84,9 @@ public:
     {
         using namespace FatboardColours;
         auto r = getLocalBounds().toFloat().reduced (1.0f);
-        g.setColour (juce::Colours::black.withAlpha (down ? 0.16f : over ? 0.10f : 0.06f)); g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
-        g.setColour (juce::Colours::black.withAlpha (0.10f)); g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
+        const float rad = juce::jmin (7.0f, r.getHeight() * 0.5f);
+        g.setColour (down ? raised.darker (0.20f) : over ? raised.brighter (0.12f) : raised); g.fillRoundedRectangle (r, rad);
+        g.setColour (rim); g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.0f);
         const auto c = isEnabled() ? ink : ink.withAlpha (0.25f); g.setColour (c);
         auto a = r.withSizeKeepingCentre (14.0f, 12.0f); const bool flip = kind == redo;
         juce::Path p; const float x0 = flip ? a.getRight() - 3.0f : a.getX() + 3.0f, x1 = flip ? a.getX() + 2.0f : a.getRight() - 2.0f;
@@ -380,7 +381,7 @@ public:
         slider.setTooltip ("Drag to turn. Shift = fine. Mouse wheel works. Double-click = default. Click the name underneath to type a value.");
         addAndMakeVisible (slider);
         entry.setJustificationType (juce::Justification::centred); entry.setEditable (false, false, true);
-        entry.setColour (juce::Label::backgroundWhenEditingColourId, juce::Colours::white); entry.setColour (juce::Label::textWhenEditingColourId, FatboardColours::ink);
+        entry.setColour (juce::Label::backgroundWhenEditingColourId, FatboardColours::panel); entry.setColour (juce::Label::textWhenEditingColourId, FatboardColours::bone);
         entry.setColour (juce::Label::outlineWhenEditingColourId, juce::Colours::transparentBlack);
         entry.onEditorHide = [this] { commit (entry.getText()); entry.setVisible (false); };
         addChildComponent (entry);
@@ -528,7 +529,7 @@ public:
     {
         using namespace FatboardColours;
         auto r = getLocalBounds().toFloat();
-        g.setColour (juce::Colours::black.withAlpha (0.12f));
+        g.setColour (FatboardColours::groove);
         g.fillRect (r.removeFromTop (1.0f));
         g.setColour (FatboardLookAndFeel::inkOf (*this));
         g.setFont (FatboardLookAndFeel::displayBold (11.0f));

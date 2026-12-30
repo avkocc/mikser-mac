@@ -50,7 +50,7 @@ void SmashEditor::paint (juce::Graphics& g)
         g.setColour (inkSoft); g.setFont (FatboardLookAndFeel::displayBold (10.0f));
         g.drawText (names[i], col.removeFromTop (14), juce::Justification::centred, false);
         auto bar = col.removeFromTop (10).toFloat();
-        g.setColour (juce::Colours::black.withAlpha (0.12f)); g.fillRoundedRectangle (bar, 5.0f);
+        g.setColour (FatboardColours::groove); g.fillRoundedRectangle (bar, 5.0f);
         g.setColour (lnf.accentInk); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * vals[i]), 5.0f);
     }
     g.setColour (inkSoft); g.setFont (FatboardLookAndFeel::body (11.0f));

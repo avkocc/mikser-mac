@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Fatboard VERSION 0.20.0 LANGUAGES C CXX)
+project(Fatboard VERSION 0.21.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -585,6 +585,19 @@ target_sources(Pinsel PRIVATE
   ${FATBOARD_COMMON_SOURCES})
 fatboard_configure(Pinsel)
 target_include_directories(Pinsel PRIVATE Source/Pinsel Source/Echo Source/Verb)
+
+# ---- Window snapshots (optional): one small program per plugin that draws its window into a PNG ----------
+option(FATBOARD_SNAPSHOTS "Build Snap_<plugin> programs that draw each plugin window into a PNG (target: Snapshots)" OFF)
+if(FATBOARD_SNAPSHOTS)
+  add_custom_target(Snapshots)
+  foreach(t Scrub ScrubPro Harun Smash Sog Samt Funke Dig Tap Platz Biss Echo Zwilling Glut Ton DeEss Verb Limit Shot Eq Comp Multi Loud)
+    add_executable(Snap_${t} Tools/Snapshot.cpp)
+    target_include_directories(Snap_${t} PRIVATE $<TARGET_PROPERTY:${t},INCLUDE_DIRECTORIES>)
+    target_compile_definitions(Snap_${t} PRIVATE $<TARGET_PROPERTY:${t},COMPILE_DEFINITIONS>)
+    target_link_libraries(Snap_${t} PRIVATE ${t})
+    add_dependencies(Snapshots Snap_${t})
+  endforeach()
+endif()
 
 # ---- Offline engine test (optional) -----------------------------------------
 option(FATBOARD_BUILD_TESTS "Build the offline engine test" OFF)

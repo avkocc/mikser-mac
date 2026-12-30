@@ -127,8 +127,8 @@ DigEditor::DigEditor (DigProcessor& p) : AudioProcessorEditor (&p), proc (p)
     bpmSlider.setTextValueSuffix (" bpm (song)");
     bpmSlider.setColour (juce::Slider::trackColourId, lnf.accentInk.withAlpha (0.30f));
     bpmSlider.setColour (juce::Slider::textBoxTextColourId, ink);
-    bpmSlider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::black.withAlpha (0.16f));
-    bpmSlider.setColour (juce::Slider::backgroundColourId, juce::Colours::white.withAlpha (0.7f));
+    bpmSlider.setColour (juce::Slider::textBoxOutlineColourId, FatboardColours::rim);
+    bpmSlider.setColour (juce::Slider::backgroundColourId, FatboardColours::panel);
     bpmSlider.setVelocityBasedMode (true); bpmSlider.setVelocityModeParameters (0.6, 1, 0.05, false);
     bpmSlider.onValueChange = [this] { if (! settingBpm) proc.setSongBpm (bpmSlider.getValue()); };
 

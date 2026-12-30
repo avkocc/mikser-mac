@@ -3,21 +3,24 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 // ============================================================================
-//  Fatboard look 2 – the name taken literally: every plugin is a thick board of dark walnut.
-//  You look down on the face (grain, drawn once and cached), the bottom shows the edge of the
-//  board with its layers. Controls are modern black parts set into / standing on the wood,
-//  lit in one accent colour per plugin. Palette and fonts in one place.
+//  Mikser look 4 (0.21) – dark and flat, at home in a DAW. A slate panel, darker displays let into it, flat knobs with
+//  a ring of light in the plugin's colour, square-ish switches. No metal, no gloss, no knurling: what you see is the
+//  setting. (The names "walnut" and "board" are from look 2, when every plugin was a board of wood; they stayed.)
+//  Palette and fonts in one place.
 // ============================================================================
 namespace FatboardColours
 {
-    const juce::Colour ink     { 0xFF1D1D1F };   // text on the aluminium
-    const juce::Colour inkSoft { 0xFF5C5C62 };   // labels on the aluminium
-    const juce::Colour black   { 0xFF0B0A09 };   // knob bodies, text on the accent colour
-    const juce::Colour panel   { 0xFF111113 };   // black inlays set into the wood (displays, switches)
-    const juce::Colour line    { 0xFF2C2C30 };   // hairlines inside inlays
-    const juce::Colour ring    { 0x33000000 };   // the unlit part of a knob's ring: a groove in the wood
-    const juce::Colour walnut  { 0xFFECEDF1 };   // the face of the board, top
-    const juce::Colour walnutLow { 0xFFD3D5DB }; // ... and bottom
+    const juce::Colour ink     { 0xFFE9ECF0 };   // text on the panel
+    const juce::Colour inkSoft { 0xFF98A2AE };   // labels on the panel
+    const juce::Colour black   { 0xFF0B0A09 };   // text on the accent colour
+    const juce::Colour panel   { 0xFF16191D };   // displays and inlays
+    const juce::Colour line    { 0xFF30363D };   // hairlines inside displays
+    const juce::Colour ring    { 0xFF1A1D22 };   // the unlit part of a knob's ring, empty bars
+    const juce::Colour walnut  { 0xFF2F353D };   // the panel, top
+    const juce::Colour walnutLow { 0xFF282D34 }; // ... and bottom
+    const juce::Colour raised  { 0xFF3B424B };   // parts that stand on the panel: switches, knob bodies
+    const juce::Colour rim     { 0xFF4C5560 };   // their outline
+    const juce::Colour groove  { 0x59000000 };   // an empty track on the panel (meters)
     const juce::Colour yellow  { 0xFFF5E100 };   // Scrub / brand
     const juce::Colour ember   { 0xFFFF5A1F };   // Harun
     const juce::Colour ice     { 0xFF4FD8FF };   // free (was Korrent)
@@ -25,17 +28,17 @@ namespace FatboardColours
     const juce::Colour magenta { 0xFFFF3DA6 };   // Smash
     const juce::Colour mint    { 0xFF2EE6A6 };   // Sog (reverse reverb)
     const juce::Colour violet  { 0xFFA98BFF };   // Samt (optical leveller)
-    const juce::Colour bone    { 0xFFF5F5F7 };   // main text: warm white
-    const juce::Colour grey    { 0xFFB4B4BA };   // labels printed on the wood (light tan, readable on walnut and on inlays)
-    const juce::Colour dim     { 0xFF6E6E74 };   // switched off
+    const juce::Colour bone    { 0xFFF5F5F7 };   // main text in displays
+    const juce::Colour grey    { 0xFFB4B4BA };   // labels in displays
+    const juce::Colour dim     { 0xFF646D78 };   // switched off
 }
 
 class FatboardLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
     explicit FatboardLookAndFeel (juce::Colour accentColour = FatboardColours::yellow);
-    juce::Colour accent;      // the light: bright, for glows and everything on the black glass
-    juce::Colour accentInk;   // the same colour as it reads on the aluminium (deeper)
+    juce::Colour accent;      // the plugin's colour, for curves and everything in the displays
+    juce::Colour accentInk;   // the same colour as it reads on the panel
     /** The still part of a knob (shadow, rim, cap), drawn once per size and kept: turning a knob then only redraws the ring and the pointer. */
     const juce::Image& knobBody (int size, bool enabled);
     std::map<int, juce::Image> knobCache;
@@ -65,10 +68,10 @@ public:
     void drawPopupMenuBackground (juce::Graphics&, int width, int height) override;
     juce::Font getLabelFont (juce::Label&) override;
 
-    /** The board itself: walnut face with grain, and the layered edge along the bottom. Fills the whole editor. */
+    /** The panel: flat slate, a slim darker strip along the bottom. Fills the whole editor. */
     static void paintBoard (juce::Graphics&, juce::Rectangle<int> bounds);
     static constexpr int edgeHeight = 14;
-    /** A black part set into the wood: fill, a shadow under its upper lip, a light catch on the lower one. */
+    /** A display let into the panel: dark, flat, a fine outline. */
     static void drawInlay (juce::Graphics&, juce::Rectangle<float> area, float cornerRadius);
     /** A lit line: the path stroked in the colour with a soft halo around it. amount 0..1. */
     static void glowStroke (juce::Graphics&, const juce::Path&, juce::Colour, float width, float amount = 1.0f);
@@ -76,15 +79,14 @@ public:
     /** Draws the three-bar mark into the given bounds. activity 0..1 lights the bars up. */
     static void drawMark (juce::Graphics&, juce::Rectangle<float> bounds, juce::Colour colour, float activity = 1.0f);
 
-    /** Accent of the LookAndFeel a component is using (falls back to brand yellow). */
-    /** The accent as it reads on light metal: the same hue, deeper. Yellow turns to gold, mint to a clear green. */
+    /** The accent as it reads on the dark panel: the same hue, kept bright (a deep colour would sink into the slate). */
     static juce::Colour inkFor (juce::Colour accentColour)
     {
         float h, sat, v; accentColour.getHSB (h, sat, v);
-        if (h > 0.11f && h < 0.20f) { h = 0.105f; return juce::Colour::fromHSV (h, juce::jmax (sat, 0.95f), 0.86f, 1.0f); }      // yellow: gold, not olive
-        const float lum = 0.2126f * accentColour.getFloatRed() + 0.7152f * accentColour.getFloatGreen() + 0.0722f * accentColour.getFloatBlue();
-        return juce::Colour::fromHSV (h, juce::jmin (1.0f, juce::jmax (sat, 0.78f)), juce::jlimit (0.42f, 0.92f, v * (lum > 0.5f ? 0.50f / lum : 1.0f) + 0.12f), 1.0f);
+        return juce::Colour::fromHSV (h, juce::jmin (sat, 0.88f), juce::jmax (v, 0.86f), 1.0f);
     }
+    /** Text on a part filled with that colour: dark on a bright colour, white on a deep one. */
+    static juce::Colour textOn (juce::Colour fill) { return fill.getPerceivedBrightness() > 0.62f ? FatboardColours::black : juce::Colours::white; }
     static juce::Colour inkOf (const juce::Component& c) { return inkFor (accentOf (c)); }
     static juce::Colour accentOf (const juce::Component& c)
     {

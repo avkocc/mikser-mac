@@ -147,12 +147,25 @@ public:
         if (apvts != nullptr)
         {
             r.removeFromRight (6); ab.setBounds (r.removeFromRight (42).withSizeKeepingCentre (40, 32));
+            // The name comes first. In a narrow window (Mikser Clean is 420 wide) the buttons give way to it, least needed
+            // first: undo/redo (Cmd-Z still works in the host), then the size button (the corner still drags).
+            const int nameNeed = 42 + juce::roundToInt (juce::GlyphArrangement::getStringWidth (FatboardLookAndFeel::display (22.0f), product.toUpperCase())) + 14;
             const int pw = juce::jlimit (100, 180, getWidth() - 470);
             r.removeFromRight (6); presets.setBounds (r.removeFromRight (pw).withSizeKeepingCentre (pw, 32));
-            r.removeFromRight (8); redoButton.setBounds (r.removeFromRight (30).withSizeKeepingCentre (30, 30));
-            r.removeFromRight (2); undoButton.setBounds (r.removeFromRight (30).withSizeKeepingCentre (30, 30));
+            const bool roomForUndo = r.getWidth() - 70 - (zoomButton.isVisible() ? 70 : 0) >= nameNeed;
+            if (roomForUndo)
+            {
+                r.removeFromRight (8); redoButton.setBounds (r.removeFromRight (30).withSizeKeepingCentre (30, 30));
+                r.removeFromRight (2); undoButton.setBounds (r.removeFromRight (30).withSizeKeepingCentre (30, 30));
+            }
+            else { redoButton.setBounds ({}); undoButton.setBounds ({}); }
+            if (zoomButton.isVisible())
+            {
+                if (r.getWidth() - 70 >= nameNeed) { r.removeFromRight (8); zoomButton.setBounds (r.removeFromRight (62).withSizeKeepingCentre (60, 28)); }
+                else zoomButton.setBounds ({});
+            }
         }
-        if (zoomButton.isVisible()) { r.removeFromRight (8); zoomButton.setBounds (r.removeFromRight (62).withSizeKeepingCentre (60, 28)); }
+        else if (zoomButton.isVisible()) { r.removeFromRight (8); zoomButton.setBounds (r.removeFromRight (62).withSizeKeepingCentre (60, 28)); }
         if (meter.isVisible())
         {   // wide bars with IN/OUT where the product name still fits next to them, two slim upright bars otherwise
             const int nameW = 42 + juce::roundToInt (juce::jmax (juce::GlyphArrangement::getStringWidth (FatboardLookAndFeel::display (22.0f), product.toUpperCase()), 100.0f)) + 10;
@@ -193,7 +206,9 @@ public:
         auto markArea = juce::Rectangle<float> (markSize, markSize).withCentre ({ r.getX() + markSize * 0.5f, r.getCentreY() });
         FatboardLookAndFeel::drawMark (g, markArea, FatboardLookAndFeel::inkOf (*this), 1.0f);
 
-        const int leftMost = (meter.isVisible() && meter.getWidth() > 0) ? meter.getX() : zoomButton.isVisible() ? zoomButton.getX() : (apvts != nullptr ? undoButton.getX() : power.getX());
+        const int leftMost = (meter.isVisible() && meter.getWidth() > 0) ? meter.getX()
+                           : (zoomButton.isVisible() && zoomButton.getWidth() > 0) ? zoomButton.getX()
+                           : apvts == nullptr ? power.getX() : undoButton.getWidth() > 0 ? undoButton.getX() : presets.getX();
         auto text = r.withTrimmedLeft (markSize + 12.0f).withTrimmedRight ((float) (getWidth() - leftMost) + 8.0f);
 
         // brand small on top, product name big underneath
